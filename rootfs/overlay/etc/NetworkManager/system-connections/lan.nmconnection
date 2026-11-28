@@ -1,5 +1,5 @@
-# Any wired Ethernet but the USB gadget link (usb0, systemd-networkd): DHCP.
-# Docks: RTL8153 (r8152) behind the USB 3 hub.
+# Any wired Ethernet but the USB gadget link (usb0, systemd-networkd). The dock's RTL8153
+# (r8152, behind its USB 3 hub) is cabled straight to the build PC (10.42.0.1): static.
 [connection]
 id=lan
 type=ethernet
@@ -9,7 +9,8 @@ autoconnect=true
 interface-name=!usb0;
 
 [ipv4]
-method=auto
+method=manual
+address1=10.42.0.2/24
 
 [ipv6]
-method=auto
+method=link-local

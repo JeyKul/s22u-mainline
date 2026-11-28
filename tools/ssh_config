@@ -15,9 +15,9 @@ Host b0s-wifi
 	UserKnownHostsFile ~/.ssh/b0s_known_hosts
 	HostKeyAlias 172.16.42.1
 
-# dock Ethernet (RTL8153 over USB 3), DHCP from the FRITZ!Box
+# dock Ethernet (RTL8153 over USB 3), cabled to the PC's USB NIC (10.42.0.1, NM "b0s-direct")
 Host b0s-lan
-	HostName ztos.fritz.box
+	HostName 10.42.0.2
 	User root
 	IdentityFile ~/.ssh/b0s_claude
 	UserKnownHostsFile ~/.ssh/b0s_known_hosts
