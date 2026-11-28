@@ -1,7 +1,7 @@
 From 0ddc8d5ca5e408c3973843e0d3bf541041502e65 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 21:33:46 +0100
-Subject: [PATCH 70/70] drm/exynos2200: DP test driver: link training, BIST
+Subject: [PATCH 70/71] drm/exynos2200: DP test driver: link training, BIST
  colour bar, TX0/1 power-up
 
 dpup now puts TX0/TX1 into P0 after post_init (which only parks TX2/TX3):

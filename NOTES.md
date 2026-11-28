@@ -1,5 +1,15 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: HDMI step 4: trained link, no picture yet
+- Monitor (Samsung S24E450, EDID 4c2d 0c80) via the dock's DP->HDMI: HBR x2 trains on try 1-2,
+  DPCD 202 = 77, 204 = 01, 205 = 01, symbol errors 0, PCS normal + scrambled. bist 1080p60:
+  timing regs right (2200x1125, Mvid/Nvid 148500/270000), VSYNC_DET, STRM_VALID forced, AVI
+  InfoFrame, SET_POWER D0, SST1_LH_PWR_ON (0x1c = 0x31): monitor shows nothing.
+- C985 capture card: works with the S24 Ultra (after a rebind; a killed ffmpeg wedges it), not
+  with this. Its c985 NOPASSWD sudoers entries are gone.
+- Suspect: the SST stream/pixel clock comes from the DPU (DECON1/2 + LH) and BIST alone runs off
+  the wrong clock. Next: DECON1 -> DP (vendor decon_reg.c dp path), or find the DP video clock mux.
+
 ## 2026-11-28: HDMI step 3: DP link trained, BIST colour bar
 - Dock LAN is cabled to the PC's USB NIC: PC 10.42.0.1 (NM b0s-direct), phone 10.42.0.2 (b0s-lan).
 - Clock recovery never locked until TX0/TX1 went to P0: dp_reg_phy_post_init only sets TX2/TX3

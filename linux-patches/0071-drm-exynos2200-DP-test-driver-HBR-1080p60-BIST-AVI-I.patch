@@ -1,0 +1,133 @@
+From beaaa2279d7b5643e758ac0ecad7fd2aa0b805a4 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 21:48:41 +0100
+Subject: [PATCH 71/71] drm/exynos2200: DP test driver: HBR, 1080p60 BIST, AVI
+ InfoFrame, stream valid
+
+dpup hbr / train at 2.7 Gbit/s, bist 1080p60, dpcdw, SET_POWER D0 before
+training, AVI InfoFrame and forced stream-valid for the BIST stream.
+Link trains (HBR x2) on a Samsung S24E450 behind the dock's DP->HDMI and on
+the C985; no picture yet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c | 53 +++++++++++++++----
+ 1 file changed, 42 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+index 59e3d7b5d..c6a1160f3 100644
+--- a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
++++ b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+@@ -314,8 +314,13 @@ static void dp_phy_log(struct dp_device *dp, const char *step)
+ 		 dp_phy_read(DP_CONFIG13), dp_phy_read(DP_CONFIG19));
+ }
+ 
+-/* dp_reg_init for pin D, step by step, stopping at the first handshake that fails */
+-static int dp_up(struct dp_device *dp)
++/*
++ * dp_reg_init for pin D, step by step, stopping at the first handshake that fails.
++ * "dpup [hbr]": 1.62 (default) or 2.7 Gbit/s.
++ */
++static u8 dp_rate = LINK_RATE_1_62Gbps;
++
++static int dp_up(struct dp_device *dp, const char *arg)
+ {
+ 	u32 lanes = DP_TX0_REQ_STATUS | DP_TX1_REQ_STATUS;
+ 	int i;
+@@ -329,7 +334,8 @@ static int dp_up(struct dp_device *dp)
+ 	dp_phy_log(dp, "init setting");
+ 	tca_sysmode(dp, 3);
+ 	dp_phy_log(dp, "sysmode");
+-	dp_reg_phy_set_link_bw(&dp->cal_res, LINK_RATE_1_62Gbps);
++	dp_rate = strstr(arg, "hbr") ? LINK_RATE_2_7Gbps : LINK_RATE_1_62Gbps;
++	dp_reg_phy_set_link_bw(&dp->cal_res, dp_rate);
+ 	/* the lanes changed owner in the XBar: reset them again */
+ 	dp_phy_write_mask(DP_CONFIG13, ~0, DP_TX0_RESET | DP_TX1_RESET);
+ 	udelay(10);
+@@ -364,8 +370,8 @@ static int dp_up(struct dp_device *dp)
+ 	dp_reg_function_enable();
+ 	dp_reg_sw_function_en(1);
+ 	dp_reg_set_lane_map_config(&dp->cal_res);
+-	dev_info(dp->dev, "DP link up (pin D, RBR), PHY_DATAPATH %08x\n",
+-		 dp_read(PCS_SNPS_PHY_DATAPATH_CONTROL));
++	dev_info(dp->dev, "DP link up (pin D, %s), PHY_DATAPATH %08x\n",
++		 dp_rate == LINK_RATE_2_7Gbps ? "HBR" : "RBR", dp_read(PCS_SNPS_PHY_DATAPATH_CONTROL));
+ 	return 0;
+ }
+ 
+@@ -381,9 +387,12 @@ static int dp_train(struct dp_device *dp)
+ 	if (dp_reg_dpcd_read(&dp->cal_res, 0x000, 4, caps))
+ 		return -EIO;
+ 	tps3 = caps[2] & 0x40;
++	v[0] = 0x01;			/* SET_POWER: D0 (DP->HDMI converters keep TMDS off before) */
++	dp_reg_dpcd_write(&dp->cal_res, 0x600, 1, v);
++	usleep_range(1000, 1100);
+ 	dp_reg_set_lane_count(2);
+ 	dp_write_mask(SST1_MAIN_CONTROL, 1, ENHANCED_MODE);
+-	v[0] = 0x06;			/* LINK_BW_SET: 1.62 Gbit/s */
++	v[0] = dp_rate;			/* LINK_BW_SET: 0x06 1.62, 0x0a 2.7 Gbit/s */
+ 	v[1] = 0x82;			/* 2 lanes, enhanced framing */
+ 	dp_reg_dpcd_write_burst(&dp->cal_res, 0x100, 2, v);
+ 
+@@ -434,7 +443,7 @@ static int dp_train(struct dp_device *dp)
+ 	dp_reg_set_training_pattern(NORAMAL_DATA);
+ 	v[0] = 0x00;
+ 	dp_reg_dpcd_write(&dp->cal_res, 0x102, 1, v);
+-	dev_info(dp->dev, "link trained: RBR x2\n");
++	dev_info(dp->dev, "link trained: %s x2\n", dp_rate == LINK_RATE_2_7Gbps ? "HBR" : "RBR");
+ 	return 0;
+ fail:
+ 	dp_reg_set_training_pattern(NORAMAL_DATA);
+@@ -444,14 +453,26 @@ static int dp_train(struct dp_device *dp)
+ 	return -EIO;
+ }
+ 
+-/* BIST colour bar: "bist [720|1080]", 720p60 or 1080p30 (both fit RBR x2) */
++/* BIST colour bar: "bist [720|1080|1080p60]": 720p60, 1080p30 (RBR x2), 1080p60 (HBR x2) */
+ static int dp_bist(struct dp_device *dp, const char *arg)
+ {
+-	videoformat v = strstr(arg, "1080") ? V1920X1080P30 : V1280X720P60;
++	videoformat v = strstr(arg, "1080p60") ? V1920X1080P60 :
++			strstr(arg, "1080") ? V1920X1080P30 : V1280X720P60;
++
++	struct infoframe avi = { .type_code = INFOFRAME_PACKET_TYPE_AVI,
++				 .version_number = AVI_INFOFRAME_VERSION,
++				 .length = AVI_INFOFRAME_LENGTH };
+ 
+ 	dp_write_mask(SST1_VIDEO_ENABLE, 0, VIDEO_EN);
+ 	dp->cur_video = v;
+ 	dp_reg_set_bist_video_config(&dp->cal_res, v, BPC_8, COLOR_BAR, VESA_RANGE);
++	/* AVI InfoFrame for the DP->HDMI converter: RGB, active format present, VIC */
++	avi.data[0] = ACTIVE_FORMAT_INFOMATION_PRESENT;
++	avi.data[1] = ACITVE_PORTION_ASPECT_RATIO;
++	avi.data[3] = supported_videos[v].vic;
++	dp_reg_set_avi_infoframe(avi);
++	/* stream valid forced on: without it the sink gets an invalid (blank) stream */
++	dp_reg_set_video_bist_mode(1);
+ 	dp_reg_start();
+ 	dev_info(dp->dev, "BIST colour bar %s on\n", supported_videos[v].name);
+ 	return 0;
+@@ -567,8 +588,18 @@ static ssize_t dp_dbg_write(struct file *f, const char __user *ubuf, size_t len,
+ 		ret = dp_train(dp);
+ 	} else if (!strncmp(buf, "bist", 4)) {
+ 		ret = dp_bist(dp, buf);
+-	} else if (sysfs_streq(buf, "dpup")) {
+-		ret = dp_up(dp);
++	} else if (!strncmp(buf, "dpup", 4)) {
++		ret = dp_up(dp, buf);
++	} else if (!strncmp(buf, "dpcdw ", 6)) {
++		/* "dpcdw <addr> <val>": one DPCD byte (hex) */
++		unsigned int a, val;
++
++		if (sscanf(buf + 6, "%x %x", &a, &val) != 2)
++			return -EINVAL;
++		d[0] = val;
++		ret = dp_reg_dpcd_write(&dp->cal_res, a, 1, d);
++		dp_reg_dpcd_read(&dp->cal_res, a, 1, d);
++		dev_info(dp->dev, "DPCD %05x <- %02x (%d), reads %02x\n", a, val, ret, d[0]);
+ 	} else if (!strncmp(buf, "dpcd", 4)) {
+ 		/* "dpcd [addr]": 16 bytes from DPCD addr (hex, default 0) */
+ 		unsigned int a = 0;
+-- 
+2.56.1
+
