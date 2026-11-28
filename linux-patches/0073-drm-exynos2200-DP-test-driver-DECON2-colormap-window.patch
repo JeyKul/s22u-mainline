@@ -1,0 +1,88 @@
+From c2290ed2e73f385d2139596216296bd57dfbbcea Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 22:03:11 +0100
+Subject: [PATCH 73/73] drm/exynos2200: DP test driver: DECON2 colormap window
+
+decon2 now enables window 7 (DECON0 owns window 2) as a full-screen colormap
+window: with the background alone DECON2 never starts a frame. With it, the
+first frame starts and the OUTFIFO fills (0x8c4), but DP SST1 never drains
+it: DECON2 stays inside frame 1, the sink drops stream sync (DPCD 205 = 0).
+video clears the MAPI/pixel-mapping FIFOs before enabling.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c | 26 ++++++++++++++++++-
+ 1 file changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+index 8bf11d506..609f804cd 100644
+--- a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
++++ b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+@@ -504,11 +504,16 @@ static int dp_bist(struct dp_device *dp, const char *arg)
+ #define D_OF_LEVEL		0x02b0
+ #define D_OF_LAT_MON		0x02b8
+ #define D_EWR_CON		0x0300
++#define DECON_WIN_BASE		0x19f10000UL	/* windows, shared by all DECONs */
++#define DECON2_WINCON		0x19f50000UL	/* DECON2's per-window enable/channel */
++#define D_WIN(n)		((n) * 0x1000)
+ 
+ static int decon2_up(struct dp_device *dp, const char *arg)
+ {
+ 	void __iomem *d = ioremap(DECON2_BASE, 0x1000);
+ 	void __iomem *dpif = ioremap(DECON_SUB_DPIF0, 0x100);
++	void __iomem *win = ioremap(DECON_WIN_BASE, 0x10000);
++	void __iomem *wincon = ioremap(DECON2_WINCON, 0x10000);
+ 	unsigned int rgb = 0x00ff00;	/* green unless "decon2 <rrggbb>" */
+ 	u32 w = 1920, h = 1080, v;
+ 	int ret = 0, i;
+@@ -540,13 +545,27 @@ static int decon2_up(struct dp_device *dp, const char *arg)
+ 	writel(2 << 1, dpif);				/* DPIF0 <- DECON2 */
+ 	writel((h << 16) | w, d + D_OF_SIZE_0);
+ 	writel(5, d + D_OF_TH_TYPE);			/* 1H */
++	/*
++	 * Window 7 (DECON0 uses window 2) as a full-screen colormap window: DECON2 never
++	 * starts a frame with the blender background alone. Blend setup as DECON0's window 2.
++	 */
++	if (win) {
++		writel(0x00000d02, win + D_WIN(7) + 0x04);	/* FUNC_CON_0 */
++		writel(0x01000100, win + D_WIN(7) + 0x08);	/* FUNC_CON_1 */
++		writel(0, win + D_WIN(7) + 0x0c);
++		writel(((h - 1) << 16) | (w - 1), win + D_WIN(7) + 0x10);
++		writel((0xff << 16) | (((rgb >> 16) & 0xff) << 2), win + D_WIN(7) + 0x14);
++		writel((((rgb >> 8) & 0xff) << 18) | ((rgb & 0xff) << 2), win + D_WIN(7) + 0x18);
++		writel(20, win + D_WIN(7) + 0x1c);		/* START_TIME_CON */
++		writel(BIT(1) | BIT(0), wincon + D_WIN(7));	/* mapcolor, enable */
++	}
+ 	writel(readl(d + D_GLOBAL_CON) & ~GC_DECON_EN_F, d + D_GLOBAL_CON);
+ 	writel(~0, d + D_INT_PEND);
+ 
+ 	/* start: DP's LH P-channel on, DECON on, shadow update */
+ 	dp_write_mask(SYSTEM_SST1_FUNCTION_ENABLE, 1, SST1_LH_PWR_ON);
+ 	writel(readl(d + D_GLOBAL_CON) | GC_DECON_EN | GC_DECON_EN_F, d + D_GLOBAL_CON);
+-	writel(BIT(31), d + D_SHD_REG_UP_REQ);
++	writel(BIT(31) | BIT(7), d + D_SHD_REG_UP_REQ);
+ 	for (i = 0; i < 200 && !((v = readl(d + D_GLOBAL_CON)) & GC_RUN_STATUS); i++)
+ 		udelay(10);
+ 	dev_info(dp->dev, "DECON2 %s: GLOBAL %08x PATH %08x OF_LEVEL %08x INT %08x DPIF0 %08x SST1 %08x\n",
+@@ -556,6 +575,10 @@ static int decon2_up(struct dp_device *dp, const char *arg)
+ 	if (!(v & GC_RUN_STATUS))
+ 		ret = -ETIMEDOUT;
+ out:
++	if (wincon)
++		iounmap(wincon);
++	if (win)
++		iounmap(win);
+ 	if (dpif)
+ 		iounmap(dpif);
+ 	if (d)
+@@ -573,6 +596,7 @@ static int dp_video(struct dp_device *dp, const char *arg)
+ 				 .length = AVI_INFOFRAME_LENGTH };
+ 
+ 	dp_write_mask(SST1_VIDEO_ENABLE, 0, VIDEO_EN);
++	dp_write_mask(SST1_MAIN_FIFO_CONTROL, ~0, CLEAR_MAPI_FIFO | CLEAR_PIXEL_MAPPING_FIFO);
+ 	dp_reg_set_video_bist_mode(0);
+ 	dp->cur_video = v;
+ 	dp_reg_set_video_config(&dp->cal_res, v, BPC_8, VESA_RANGE);
+-- 
+2.56.1
+

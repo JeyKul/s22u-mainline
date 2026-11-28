@@ -1,6 +1,12 @@
 # b0s mainline notes (newest first)
 
 ## 2026-11-28: HDMI step 5: DECON2 -> DP (in progress)
+- Window needed: DECON2 starts a frame only with a window enabled (window 7 colormap, wincon
+  0x19f57000 = 3, win regs 0x19f17000; blend as DECON0's window 2: 0xd02 / 0x01000100).
+  Then FRAME_COUNT 1 (= frame started), OF_LEVEL 0x8c4 (full), DECON2 stuck in frame 1 (EN off
+  doesn't stop it), DP doesn't drain DPIF0 (DPIF1 gives no frame at all), sink 205 -> 00.
+- DECON2 GLOBAL_CON SRESET (bit 28) leaves it unable to start: don't use; reboot to reset.
+- HPD drops when the HDMI cable is replugged on the dock; dpup/train again afterwards.
 - DECON2 0x19f02000 (DP-only, video mode, vendor out_type DP0), DPIF0 select at 0x19f2c000
   (reset 0xf; SEL_DP(2) = 0x4). decon2: EWR, SRAM5-7, video mode, BG 1920x1080 + colour, OUTIF
   DPIF, OF_SIZE, LH_PWR_ON, DECON_EN|EN_F, shadow update -> RUN status, shadow updates consumed,

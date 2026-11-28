@@ -1,7 +1,7 @@
 From beaaa2279d7b5643e758ac0ecad7fd2aa0b805a4 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 21:48:41 +0100
-Subject: [PATCH 71/72] drm/exynos2200: DP test driver: HBR, 1080p60 BIST, AVI
+Subject: [PATCH 71/73] drm/exynos2200: DP test driver: HBR, 1080p60 BIST, AVI
  InfoFrame, stream valid
 
 dpup hbr / train at 2.7 Gbit/s, bist 1080p60, dpcdw, SET_POWER D0 before
