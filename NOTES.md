@@ -1,5 +1,17 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: idle heat: the rejected power-down state was a busy loop
+- cpu-sleep-0 came back from CPU_SUSPEND at once ~58000 times/s per core (arm64 cpu_suspend:
+  finisher returned 0 -> -EOPNOTSUPP -> "rejected"), and the idle loop retried it instead of
+  sleeping: WFI usage 11k vs 14M rejections in 4 min.
+- Idle states disabled (b0s DT, status = "disabled"; cpuidle then doesn't register, plain WFI):
+  CPU clusters 57/58/55 -> 52/53/50 C in 5 min, idle, docked and charging at ~1.4 A.
+- Tried for real power-down: Samsung's PMUCAL hint, a cpu_pm notifier writing CPU_INFORM C2
+  (PMU 0x15860860 + 4 * cpu, seen set on idle cores) and clearing the GRP1 interrupt-BID pending
+  bits (0x15870108 -> 0x1587010c): still returns at once. PMU CPUx_CONFIGURATION/STATUS = 1/1.
+  Firmware wants something else (flexpmu in ACPM?). Notifier kept out of the tree.
+- Rest of idle heat: GPU stays up at 303 MHz (no runtime PM), MIF floor 1014 MHz, charging.
+
 ## 2026-11-28: HDMI step 5: DECON2 -> DP (in progress)
 - Window needed: DECON2 starts a frame only with a window enabled (window 7 colormap, wincon
   0x19f57000 = 3, win regs 0x19f17000; blend as DECON0's window 2: 0xd02 / 0x01000100).

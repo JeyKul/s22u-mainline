@@ -1,0 +1,47 @@
+From a9a96adb61812895da31a0f5c51cc85b6f08d2f8 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 22:11:03 +0100
+Subject: [PATCH 74/74] arm64: dts: b0s: no CPU power-down idle state for now
+
+CPU_SUSPEND to the power-down state comes back at once (counted as
+rejected); the idle loop then retries it some 58000 times a second per core
+instead of sleeping in WFI. With WFI only the CPU clusters sit 4-6 C lower
+at idle. Re-enable once a core really powers down (PMU CPU_INFORM C2 hint
+alone is not enough).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos2200-b0s.dts | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts b/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
+index 966af657e..984cdb935 100644
+--- a/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
++++ b/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
+@@ -886,6 +886,23 @@ &xtcxo {
+  * the power-down state returns success at once (demoted to standby by the firmware), which
+  * cpuidle counts as rejected: Samsung's own idle driver prepares something first. Open.
+  */
++/*
++ * Until a core really powers down, the power-down state is worse than useless: every entry
++ * comes back at once and the idle loop retries it ~58000 times a second per core instead of
++ * sleeping in WFI (CPU clusters 4-6 C hotter when idle). WFI only for now.
++ */
++&little_cpu_sleep {
++	status = "disabled";
++};
++
++&big_cpu_sleep {
++	status = "disabled";
++};
++
++&prime_cpu_sleep {
++	status = "disabled";
++};
++
+ &{/psci} {
+ 	method = "hvc";
+ };
+-- 
+2.56.1
+

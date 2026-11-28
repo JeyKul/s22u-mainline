@@ -1,7 +1,7 @@
 From c2290ed2e73f385d2139596216296bd57dfbbcea Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 22:03:11 +0100
-Subject: [PATCH 73/73] drm/exynos2200: DP test driver: DECON2 colormap window
+Subject: [PATCH 73/74] drm/exynos2200: DP test driver: DECON2 colormap window
 
 decon2 now enables window 7 (DECON0 owns window 2) as a full-screen colormap
 window: with the background alone DECON2 never starts a frame. With it, the
