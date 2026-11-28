@@ -1,7 +1,7 @@
 From 6a40b753a3b4286286427c543877de1410a82c53 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 21:21:39 +0100
-Subject: [PATCH 69/74] phy: exynos5-usbdrd: Exynos 2200 USB 3 through the
+Subject: [PATCH 69/75] phy: exynos5-usbdrd: Exynos 2200 USB 3 through the
  USBDP combo PHY
 
 hacen's USBDP bring-up (phy-exynos2200-usbdp.c, RAM-mode firmware, TCA to

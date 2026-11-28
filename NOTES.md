@@ -1,5 +1,13 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: multitouch fixed (ghost finger at 0,0)
+- tools/mtrec.py (on the phone: python3 mtrec.py /dev/input/event1 40) prints each change of the
+  touch set. Before: slot 0 jumped to (0,0) whenever a second finger moved and stayed down after
+  all lifts. Cause: the IRQ re-read 'left + 1' events after the first READ (each read pops the FTS
+  FIFO): first event lost, last one all zero = finger 0 pressed at (0,0).
+- Now: read 1, then exactly 'left' (Samsung stm_ts_get_event), skip ev[0] == 0, overflow -> 0x62
+  clear-all + release all. Tested 5 fingers, pinch, alternating taps; 120 Hz frames (8.3 ms).
+
 ## 2026-11-28: idle heat: the rejected power-down state was a busy loop
 - cpu-sleep-0 came back from CPU_SUSPEND at once ~58000 times/s per core (arm64 cpu_suspend:
   finisher returned 0 -> -EOPNOTSUPP -> "rejected"), and the idle loop retried it instead of

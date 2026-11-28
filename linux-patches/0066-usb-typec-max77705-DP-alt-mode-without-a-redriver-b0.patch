@@ -1,7 +1,7 @@
 From 4cbed50705f8f1cd32822501c861afc845cb77b6 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 01:50:28 +0100
-Subject: [PATCH 66/74] usb: typec: max77705: DP alt mode without a redriver;
+Subject: [PATCH 66/75] usb: typec: max77705: DP alt mode without a redriver;
  b0s DP AUX switch
 
 Enable the DisplayPort flow when the connector has only the SBU (AUX) port:
