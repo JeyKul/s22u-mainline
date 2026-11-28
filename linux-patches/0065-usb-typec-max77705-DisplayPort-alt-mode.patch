@@ -1,7 +1,7 @@
 From d3ee18c4a9b6d3747d113ac6eae9d29fc68b83e7 Mon Sep 17 00:00:00 2001
 From: JeyKul <jey@kulovac.de>
 Date: Sat, 7 Nov 2026 19:54:11 +0100
-Subject: [PATCH 65/69] usb: typec: max77705: DisplayPort alt mode
+Subject: [PATCH 65/70] usb: typec: max77705: DisplayPort alt mode
 
 As sink and DFP the CCIC firmware waits for the AP's Discover Identity,
 then discovers SVIDs and modes itself and sends DP Status; the AP sends

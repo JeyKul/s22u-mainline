@@ -1,7 +1,7 @@
 From 9ce9385d8a4db5a28aab7b80c1b963111ac86cdd Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 21:04:31 +0100
-Subject: [PATCH 68/69] PCI: exynos2200: drain MSIs before leaving the glue
+Subject: [PATCH 68/70] PCI: exynos2200: drain MSIs before leaving the glue
  interrupt
 
 The glue's MSI bit only latches the rising edge of the DW MSI output, so an

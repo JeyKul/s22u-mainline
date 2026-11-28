@@ -1,0 +1,155 @@
+From 0ddc8d5ca5e408c3973843e0d3bf541041502e65 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 21:33:46 +0100
+Subject: [PATCH 70/70] drm/exynos2200: DP test driver: link training, BIST
+ colour bar, TX0/1 power-up
+
+dpup now puts TX0/TX1 into P0 after post_init (which only parks TX2/TX3):
+without it clock recovery never locks. train: RBR x2, TPS1 then TPS2/3 with
+the sink's adjust requests. bist [720|1080]: colour bar 720p60 / 1080p30.
+dpcd [addr]. Tested on the dock: CR+EQ on the first try, sink in sync.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c | 109 +++++++++++++++++-
+ 1 file changed, 106 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+index 9bc3e8cb0..59e3d7b5d 100644
+--- a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
++++ b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+@@ -355,6 +355,12 @@ static int dp_up(struct dp_device *dp)
+ 	}
+ 	dp_reg_gf_clk_mux_sel_tx();
+ 	dp_reg_phy_post_init(&dp->cal_res);
++	/* post_init only parks TX2/TX3 (P3): TX0/TX1 still need P0 to drive the lanes */
++	dp_phy_write_mask(DP_CONFIG11, 0, DP_TX0_PSTATE | DP_TX1_PSTATE);
++	dp_phy_write_mask(DP_CONFIG12, ~0, lanes);
++	for (i = 0; i < 100 && (dp_phy_read(DP_CONFIG12) & lanes); i++)
++		udelay(50);
++	dp_phy_log(dp, "TX0/1 P0");
+ 	dp_reg_function_enable();
+ 	dp_reg_sw_function_en(1);
+ 	dp_reg_set_lane_map_config(&dp->cal_res);
+@@ -363,6 +369,94 @@ static int dp_up(struct dp_device *dp)
+ 	return 0;
+ }
+ 
++/*
++ * Link training at the PHY's current rate (RBR after dpup), 2 lanes (pin D): TPS1 clock
++ * recovery with the sink's swing/pre-emphasis requests, then TPS2/TPS3 equalization.
++ */
++static int dp_train(struct dp_device *dp)
++{
++	u8 v[4], st[3], adj[2], sw[2] = { 0, 0 }, pe[2] = { 0, 0 }, caps[4];
++	int i, try, tps3;
++
++	if (dp_reg_dpcd_read(&dp->cal_res, 0x000, 4, caps))
++		return -EIO;
++	tps3 = caps[2] & 0x40;
++	dp_reg_set_lane_count(2);
++	dp_write_mask(SST1_MAIN_CONTROL, 1, ENHANCED_MODE);
++	v[0] = 0x06;			/* LINK_BW_SET: 1.62 Gbit/s */
++	v[1] = 0x82;			/* 2 lanes, enhanced framing */
++	dp_reg_dpcd_write_burst(&dp->cal_res, 0x100, 2, v);
++
++	dp_reg_set_training_pattern(TRAINING_PATTERN_1);
++	v[0] = 0x21;
++	dp_reg_dpcd_write(&dp->cal_res, 0x102, 1, v);
++	for (try = 0; try < 10; try++) {
++		dp_reg_set_voltage_and_pre_emphasis(&dp->cal_res, sw, pe);
++		for (i = 0; i < 2; i++)
++			v[i] = (pe[i] << 3) | sw[i] | (sw[i] == 3 ? 0x04 : 0) | (pe[i] == 3 ? 0x20 : 0);
++		v[2] = v[3] = 0;
++		dp_reg_dpcd_write_burst(&dp->cal_res, 0x103, 4, v);
++		usleep_range(400, 500);
++		dp_reg_dpcd_read(&dp->cal_res, 0x202, 3, st);
++		dp_reg_dpcd_read(&dp->cal_res, 0x206, 2, adj);
++		dev_info(dp->dev, "CR %d: sw %d/%d pe %d/%d status %02x %02x %02x adj %02x\n", try,
++			 sw[0], sw[1], pe[0], pe[1], st[0], st[1], st[2], adj[0]);
++		if ((st[0] & 0x11) == 0x11)
++			break;
++		sw[0] = adj[0] & 3; pe[0] = (adj[0] >> 2) & 3;
++		sw[1] = (adj[0] >> 4) & 3; pe[1] = (adj[0] >> 6) & 3;
++	}
++	if ((st[0] & 0x11) != 0x11)
++		goto fail;
++
++	dp_reg_set_training_pattern(tps3 ? TRAINING_PATTERN_3 : TRAINING_PATTERN_2);
++	v[0] = tps3 ? 0x23 : 0x22;
++	dp_reg_dpcd_write(&dp->cal_res, 0x102, 1, v);
++	for (try = 0; try < 6; try++) {
++		dp_reg_set_voltage_and_pre_emphasis(&dp->cal_res, sw, pe);
++		for (i = 0; i < 2; i++)
++			v[i] = (pe[i] << 3) | sw[i] | (sw[i] == 3 ? 0x04 : 0) | (pe[i] == 3 ? 0x20 : 0);
++		v[2] = v[3] = 0;
++		dp_reg_dpcd_write_burst(&dp->cal_res, 0x103, 4, v);
++		usleep_range(400, 500);
++		dp_reg_dpcd_read(&dp->cal_res, 0x202, 3, st);
++		dp_reg_dpcd_read(&dp->cal_res, 0x206, 2, adj);
++		dev_info(dp->dev, "EQ %d: sw %d/%d pe %d/%d status %02x %02x %02x adj %02x\n", try,
++			 sw[0], sw[1], pe[0], pe[1], st[0], st[1], st[2], adj[0]);
++		if (st[0] == 0x77 && (st[2] & 0x01))
++			break;
++		sw[0] = adj[0] & 3; pe[0] = (adj[0] >> 2) & 3;
++		sw[1] = (adj[0] >> 4) & 3; pe[1] = (adj[0] >> 6) & 3;
++	}
++	if (!(st[0] == 0x77 && (st[2] & 0x01)))
++		goto fail;
++
++	dp_reg_set_training_pattern(NORAMAL_DATA);
++	v[0] = 0x00;
++	dp_reg_dpcd_write(&dp->cal_res, 0x102, 1, v);
++	dev_info(dp->dev, "link trained: RBR x2\n");
++	return 0;
++fail:
++	dp_reg_set_training_pattern(NORAMAL_DATA);
++	v[0] = 0x00;
++	dp_reg_dpcd_write(&dp->cal_res, 0x102, 1, v);
++	dev_err(dp->dev, "link training failed\n");
++	return -EIO;
++}
++
++/* BIST colour bar: "bist [720|1080]", 720p60 or 1080p30 (both fit RBR x2) */
++static int dp_bist(struct dp_device *dp, const char *arg)
++{
++	videoformat v = strstr(arg, "1080") ? V1920X1080P30 : V1280X720P60;
++
++	dp_write_mask(SST1_VIDEO_ENABLE, 0, VIDEO_EN);
++	dp->cur_video = v;
++	dp_reg_set_bist_video_config(&dp->cal_res, v, BPC_8, COLOR_BAR, VESA_RANGE);
++	dp_reg_start();
++	dev_info(dp->dev, "BIST colour bar %s on\n", supported_videos[v].name);
++	return 0;
++}
++
+ static ssize_t dp_dbg_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pos)
+ {
+ 	struct dp_device *dp = f->private_data;
+@@ -469,11 +563,20 @@ static ssize_t dp_dbg_write(struct file *f, const char __user *ubuf, size_t len,
+ 		for (j = 0; j < ARRAY_SIZE(r); j++)
+ 			for (i = r[j][0]; i <= r[j][1]; i += 4)
+ 				dev_info(dp->dev, "PHY %03x: %08x\n", i, dp_phy_read(i));
++	} else if (sysfs_streq(buf, "train")) {
++		ret = dp_train(dp);
++	} else if (!strncmp(buf, "bist", 4)) {
++		ret = dp_bist(dp, buf);
+ 	} else if (sysfs_streq(buf, "dpup")) {
+ 		ret = dp_up(dp);
+-	} else if (sysfs_streq(buf, "dpcd")) {
+-		ret = dp_reg_dpcd_read(&dp->cal_res, 0, 16, d);
+-		dev_info(dp->dev, "DPCD (%d): %*ph\n", ret, 16, d);
++	} else if (!strncmp(buf, "dpcd", 4)) {
++		/* "dpcd [addr]": 16 bytes from DPCD addr (hex, default 0) */
++		unsigned int a = 0;
++
++		if (buf[4] == ' ' && sscanf(buf + 5, "%x", &a) != 1)
++			return -EINVAL;
++		ret = dp_reg_dpcd_read(&dp->cal_res, a, 16, d);
++		dev_info(dp->dev, "DPCD %05x (%d): %*ph\n", a, ret, 16, d);
+ 	} else if (sysfs_streq(buf, "edid")) {
+ 		ret = dp_reg_edid_read(&dp->cal_res, 0, 128, d);
+ 		for (i = 0; i < 128; i += 32)
+-- 
+2.56.1
+

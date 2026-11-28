@@ -1,5 +1,15 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: HDMI step 3: DP link trained, BIST colour bar
+- Dock LAN is cabled to the PC's USB NIC: PC 10.42.0.1 (NM b0s-direct), phone 10.42.0.2 (b0s-lan).
+- Clock recovery never locked until TX0/TX1 went to P0: dp_reg_phy_post_init only sets TX2/TX3
+  (pin D) and leaves TX0/TX1 in P3 from the init setting. dpup now does it.
+- train (RBR x2): CR at swing 3 on try 1, EQ (TPS3) on try 0; DPCD 202 = 77, 204 = 01, 205 = 01.
+- bist 1080 (1080p30) / bist (720p60): VIDEO_EN, BIST_EN, VSYNC_DET set. Sink: AVerMedia C985
+  capture card ("AVERMEDIA_HD") through the dock's DP->HDMI: no frames, but the owner's own phone
+  doesn't show on it either -> test with a real monitor/TV.
+- Next: verify on a display; HBR for 1080p60; then DECON1/2 -> DP video (DRM encoder).
+
 ## 2026-11-28: USB 3 (hacen's USBDP bring-up), dock LAN
 - PIPE3 instance of the DRD PHY boots the USBDP PHY (phy-exynos2200-usbdp.c, hacen; rtune request
   added) and leaves the TCA in USB 3.1. dwc3: usb2-phy + usb3-phy, no high-speed limit.
