@@ -1,0 +1,60 @@
+From f4bc9d41e80a8f8da3d7a853fd3d342dca03b554 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 22:25:25 +0100
+Subject: [PATCH 76/76] arm64: dts: b0s: Hall sensor as SW_LID
+
+The flip-cover Hall IC on gpa1-3 (active low, pull-up, as stock's hall_ic)
+as a gpio-keys switch: SW_LID, wakeup source. Tested with an LED View Cover.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos2200-b0s.dts | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts b/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
+index 984cdb935..f29f0d511 100644
+--- a/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
++++ b/arch/arm64/boot/dts/exynos/exynos2200-b0s.dts
+@@ -155,7 +155,7 @@ battery: battery {
+ 	gpio-keys {
+ 		compatible = "gpio-keys";
+ 
+-		pinctrl-0 = <&key_volup>;
++		pinctrl-0 = <&key_volup>, <&hall_irq>;
+ 		pinctrl-names = "default";
+ 
+ 		volup-key {
+@@ -164,6 +164,16 @@ volup-key {
+ 			gpios = <&gpa3 0 GPIO_ACTIVE_LOW>;
+ 			wakeup-source;
+ 		};
++
++		/* Hall sensor (flip cover magnet): closed = lid closed */
++		hall-switch {
++			label = "Cover";
++			linux,input-type = <EV_SW>;
++			linux,code = <SW_LID>;
++			gpios = <&gpa1 3 GPIO_ACTIVE_LOW>;
++			debounce-interval = <15>;
++			wakeup-source;
++		};
+ 	};
+ 
+ 	/* 12 GiB, banks as S-Boot reports them */
+@@ -791,6 +801,13 @@ pen_irq: pen-irq-pins {
+ 		samsung,pin-drv = <EXYNOS7_PIN_DRV_LV1>;
+ 	};
+ 
++	hall_irq: hall-irq-pins {
++		samsung,pins = "gpa1-3";
++		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
++		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
++		samsung,pin-drv = <EXYNOS7_PIN_DRV_LV1>;
++	};
++
+ 	touch_irq: touch-irq-pins {
+ 		samsung,pins = "gpa1-2";
+ 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+-- 
+2.56.1
+

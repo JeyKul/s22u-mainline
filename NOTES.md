@@ -1,5 +1,13 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: sensors: Hall works; map of the rest
+- Hall (flip cover) gpa1-3 -> gpio-keys SW_LID (event3), tested with the LED View Cover;
+  logind: lid -> lock, not suspend (rootfs/overlay logind.conf.d/b0s-lid.conf).
+  Second Hall gpa1-1 ("certify_hall", cover authentication) not wired yet.
+- S Pen: Wacom W90xx on I2C 0x56 (stock "wacom,w90xx", irq/pdct gpio, fw wez02_b0_c*.bin).
+- Accel/gyro/mag/light/prox: behind the CHUB (contexthub, firmware sensorhub/shub_pamir_rainbow.bin,
+  mailbox + SSP protocol): a project of its own.
+
 ## 2026-11-28: multitouch fixed (ghost finger at 0,0)
 - tools/mtrec.py (on the phone: python3 mtrec.py /dev/input/event1 40) prints each change of the
   touch set. Before: slot 0 jumped to (0,0) whenever a second finger moved and stayed down after
