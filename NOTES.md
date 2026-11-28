@@ -1,5 +1,20 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: HDMI step 2: USBDP PHY in DP mode; Wi-Fi latency fixed
+- DP lanes never acked (DP_CONFIG12 req stuck, then SError in post_init): the USBDP PHY's resistor
+  tune never ran. USB DRD HSP_MISC (0x10aa0114) routes rtune to the eUSB PHY only in the USB 2
+  setup; RES_TUNE=1 (both), SET_REQ_IN2=0, then PHY_CONFIG0 rtune req/ack -> lanes ack, PLL locks.
+- TCA controller-synced mode times out (~2.3 s) going USB31 -> USB31+DP2: no USB 3 controller
+  handshake (dwc3 is high-speed only). System configuration mode (GCFG op_mode 0, SYSMODE_CFG
+  conn_mode 3 with typec_disable around it) switches the XBar at once (GEN_STATUS 0x103).
+- exynos2200-dp debugfs: phy, dpup (pin D, RBR: init setting, sysmode, MPLLB, lanes, PLL lock,
+  post_init, link/function enable), dpcd, edid, pr/pw/tr/tw/mr/mw, cr, phydump. PHY register holes
+  (0x19c, 0x260+) and 0x10aa0034 fault: SError.
+- Wi-Fi RTT 2-20 s was the PCIe glue MSI bit (edge latch): drain DW MSI status in the handler -> 3 ms.
+  Bulk RX still traps the BCM4389 firmware after ~1.5 MB (THREADX TRAP 4, dfar 0); host sees TX
+  flowring rp 0 and h2d_rx_submit rp 1023 / wp 511; TCM indices instead of DMA indices: same. Open.
+- Next: hub (PD + HDMI) -> /root/dp-test.sh runs phy/dpup/dpcd/edid on HPD high, log /root/dp-test.log.
+
 ## 2026-11-28: HDMI goal, step 1: DP alt mode entered
 - Tablet patch 0056 (max77705 DP alt mode) + port 2 (SBU) is enough to enable it (no redriver).
   AUX switch: gpio-sbu-mux, S2MPS26 GPIO 0 (OE, low) / GPIO 1 (sel) (Samsung dp,aux_sw_oe/sbu_sw_sel;
