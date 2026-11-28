@@ -1,5 +1,16 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: HDMI step 5: DECON2 -> DP (in progress)
+- DECON2 0x19f02000 (DP-only, video mode, vendor out_type DP0), DPIF0 select at 0x19f2c000
+  (reset 0xf; SEL_DP(2) = 0x4). decon2: EWR, SRAM5-7, video mode, BG 1920x1080 + colour, OUTIF
+  DPIF, OF_SIZE, LH_PWR_ON, DECON_EN|EN_F, shadow update -> RUN status, shadow updates consumed,
+  but FRAME_COUNT stays 0, OF_LEVEL 0; DP SST1: VSYNC_DET + MAPI_FIFO_UNDER_FLOW.
+- SST1_MAIN_CONTROL.VIDEO_MODE=1 makes DP a timing slave (no VSYNC_DET): keep 0 (DP is master).
+- Tried without effect: TRIG_CON unmasked / HW trig off, all-window shadow update, DPIF sel 0x5,
+  DECON restart after DP VIDEO_EN. DECON0 vs DECON2 register diff in /tmp only (mode/path/size).
+- Vendor always commits DECON2 with a DPP window; next: port decon_reg.c/dpp_reg.c as a CAL and
+  replay the vendor's atomic enable order (DPP0x on DPUF1, window, then DECON2 start).
+
 ## 2026-11-28: HDMI step 4: trained link, no picture yet
 - Monitor (Samsung S24E450, EDID 4c2d 0c80) via the dock's DP->HDMI: HBR x2 trains on try 1-2,
   DPCD 202 = 77, 204 = 01, 205 = 01, symbol errors 0, PCS normal + scrambled. bist 1080p60:

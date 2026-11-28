@@ -1,0 +1,149 @@
+From e0b8121f2a30399433eb755ec073ecb919f279ee Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 21:56:22 +0100
+Subject: [PATCH 72/72] drm/exynos2200: DP test driver: DECON2
+ background-colour bring-up, DP video from DECON
+
+decon2 [rrggbb]: DECON2 (DP-only DECON) in video mode, blender background
+only, OUTIF DPIF0 -> DP SST1, LH P-channel on (vendor decon_reg_init/start
+for out_type DP0). video [1080p60]: SST1 takes the stream from DECON.
+DECON2 reaches RUN status and takes shadow updates but never completes a
+frame (FRAME_COUNT 0, OUTFIFO empty); SST1 reports MAPI underflow.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c | 111 ++++++++++++++++++
+ 1 file changed, 111 insertions(+)
+
+diff --git a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+index c6a1160f3..8bf11d506 100644
+--- a/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
++++ b/drivers/gpu/drm/exynos2200/dp/exynos2200_dp.c
+@@ -478,6 +478,113 @@ static int dp_bist(struct dp_device *dp, const char *arg)
+ 	return 0;
+ }
+ 
++/*
++ * DECON2 (the DP-only DECON, 0x19f02000) in video mode with only the blender background
++ * colour, out through DPIF0 to the DP link: the pixel stream and its clock for SST1.
++ * Sequence after the vendor decon_reg_init()/decon_reg_start() for out_type DP0.
++ */
++#define DECON2_BASE		0x19f02000UL
++#define DECON_SUB_DPIF0		(0x19f20000UL + 0xc000)
++#define D_GLOBAL_CON		0x0020
++#define  GC_RUN_STATUS		BIT(4)
++#define  GC_DECON_EN		BIT(1)
++#define  GC_DECON_EN_F		BIT(0)
++#define  GC_OP_MODE_CMD		BIT(8)
++#define D_TRIG_CON		0x0030
++#define D_SHD_REG_UP_REQ	0x0050
++#define D_INT_PEND		0x0070
++#define D_DATA_PATH_CON		0x0200
++#define D_SRAM_EN_OF_PRI_0	0x0210
++#define D_BLD_BG_SIZE		0x0220
++#define D_BLD_BG_COLOR_0	0x0224
++#define D_BLD_BG_COLOR_1	0x0228
++#define D_OF_SIZE_0		0x0290
++#define D_OF_TH_TYPE		0x029c
++#define D_OF_PIXEL_ORDER	0x02a0
++#define D_OF_LEVEL		0x02b0
++#define D_OF_LAT_MON		0x02b8
++#define D_EWR_CON		0x0300
++
++static int decon2_up(struct dp_device *dp, const char *arg)
++{
++	void __iomem *d = ioremap(DECON2_BASE, 0x1000);
++	void __iomem *dpif = ioremap(DECON_SUB_DPIF0, 0x100);
++	unsigned int rgb = 0x00ff00;	/* green unless "decon2 <rrggbb>" */
++	u32 w = 1920, h = 1080, v;
++	int ret = 0, i;
++
++	if (!d || !dpif) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	if (strlen(arg) > 7)
++		ret = kstrtouint(arg + 7, 16, &rgb);
++	if (ret)
++		goto out;
++	dev_info(dp->dev, "DECON2 before: GLOBAL %08x TRIG %08x PATH %08x SRAM %08x DPIF0 %08x\n",
++		 readl(d + D_GLOBAL_CON), readl(d + D_TRIG_CON), readl(d + D_DATA_PATH_CON),
++		 readl(d + D_SRAM_EN_OF_PRI_0), readl(dpif));
++
++	writel(readl(d + D_EWR_CON) | BIT(0), d + D_EWR_CON);
++	writel(readl(d + D_SRAM_EN_OF_PRI_0) | BIT(20) | BIT(24) | BIT(28), d + D_SRAM_EN_OF_PRI_0);
++	writel(readl(d + D_GLOBAL_CON) & ~GC_OP_MODE_CMD, d + D_GLOBAL_CON);	/* video mode */
++	writel((h << 16) | w, d + D_BLD_BG_SIZE);
++	/* 10 bit per component: A in COLOR_0[23:16], R in [9:0]; G in COLOR_1[25:16], B [9:0] */
++	writel((0xff << 16) | (((rgb >> 16) & 0xff) << 2), d + D_BLD_BG_COLOR_0);
++	writel((((rgb >> 8) & 0xff) << 18) | ((rgb & 0xff) << 2), d + D_BLD_BG_COLOR_1);
++	writel(readl(d + D_OF_LAT_MON) | BIT(28), d + D_OF_LAT_MON);
++	writel((readl(d + D_TRIG_CON) & ~(BIT(0) | (3 << 24) | BIT(4))) | BIT(0) | (3 << 24) | BIT(4),
++	       d + D_TRIG_CON);				/* HW trigger, from none, masked */
++	writel(readl(d + D_OF_PIXEL_ORDER) & ~(7 << 4), d + D_OF_PIXEL_ORDER);	/* RGB */
++	writel((readl(d + D_DATA_PATH_CON) & ~0xff) | BIT(3), d + D_DATA_PATH_CON);	/* OUTIF DPIF */
++	writel(2 << 1, dpif);				/* DPIF0 <- DECON2 */
++	writel((h << 16) | w, d + D_OF_SIZE_0);
++	writel(5, d + D_OF_TH_TYPE);			/* 1H */
++	writel(readl(d + D_GLOBAL_CON) & ~GC_DECON_EN_F, d + D_GLOBAL_CON);
++	writel(~0, d + D_INT_PEND);
++
++	/* start: DP's LH P-channel on, DECON on, shadow update */
++	dp_write_mask(SYSTEM_SST1_FUNCTION_ENABLE, 1, SST1_LH_PWR_ON);
++	writel(readl(d + D_GLOBAL_CON) | GC_DECON_EN | GC_DECON_EN_F, d + D_GLOBAL_CON);
++	writel(BIT(31), d + D_SHD_REG_UP_REQ);
++	for (i = 0; i < 200 && !((v = readl(d + D_GLOBAL_CON)) & GC_RUN_STATUS); i++)
++		udelay(10);
++	dev_info(dp->dev, "DECON2 %s: GLOBAL %08x PATH %08x OF_LEVEL %08x INT %08x DPIF0 %08x SST1 %08x\n",
++		 (v & GC_RUN_STATUS) ? "running" : "NOT running", v, readl(d + D_DATA_PATH_CON),
++		 readl(d + D_OF_LEVEL), readl(d + D_INT_PEND), readl(dpif),
++		 dp_read(SYSTEM_SST1_FUNCTION_ENABLE));
++	if (!(v & GC_RUN_STATUS))
++		ret = -ETIMEDOUT;
++out:
++	if (dpif)
++		iounmap(dpif);
++	if (d)
++		iounmap(d);
++	return ret;
++}
++
++/* DP stream from DECON (not BIST): "video [1080p60|1080|720]" */
++static int dp_video(struct dp_device *dp, const char *arg)
++{
++	videoformat v = strstr(arg, "1080p60") ? V1920X1080P60 :
++			strstr(arg, "1080") ? V1920X1080P30 : V1280X720P60;
++	struct infoframe avi = { .type_code = INFOFRAME_PACKET_TYPE_AVI,
++				 .version_number = AVI_INFOFRAME_VERSION,
++				 .length = AVI_INFOFRAME_LENGTH };
++
++	dp_write_mask(SST1_VIDEO_ENABLE, 0, VIDEO_EN);
++	dp_reg_set_video_bist_mode(0);
++	dp->cur_video = v;
++	dp_reg_set_video_config(&dp->cal_res, v, BPC_8, VESA_RANGE);
++	avi.data[0] = ACTIVE_FORMAT_INFOMATION_PRESENT;
++	avi.data[1] = ACITVE_PORTION_ASPECT_RATIO;
++	avi.data[3] = supported_videos[v].vic;
++	dp_reg_set_avi_infoframe(avi);
++	dp_reg_start();
++	dev_info(dp->dev, "DP video %s from DECON\n", supported_videos[v].name);
++	return 0;
++}
++
+ static ssize_t dp_dbg_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pos)
+ {
+ 	struct dp_device *dp = f->private_data;
+@@ -586,6 +693,10 @@ static ssize_t dp_dbg_write(struct file *f, const char __user *ubuf, size_t len,
+ 				dev_info(dp->dev, "PHY %03x: %08x\n", i, dp_phy_read(i));
+ 	} else if (sysfs_streq(buf, "train")) {
+ 		ret = dp_train(dp);
++	} else if (!strncmp(buf, "decon2", 6)) {
++		ret = decon2_up(dp, buf);
++	} else if (!strncmp(buf, "video", 5)) {
++		ret = dp_video(dp, buf);
+ 	} else if (!strncmp(buf, "bist", 4)) {
+ 		ret = dp_bist(dp, buf);
+ 	} else if (!strncmp(buf, "dpup", 4)) {
+-- 
+2.56.1
+
