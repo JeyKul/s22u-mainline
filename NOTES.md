@@ -1,5 +1,14 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-28: USB 3 (hacen's USBDP bring-up), dock LAN
+- PIPE3 instance of the DRD PHY boots the USBDP PHY (phy-exynos2200-usbdp.c, hacen; rtune request
+  added) and leaves the TCA in USB 3.1. dwc3: usb2-phy + usb3-phy, no high-speed limit.
+- Dock: USB3.2 hub 05e3:0625 at 5 Gbit/s, RTL8153 LAN 0bda:8153 (r8152). The dock's Ethernet,
+  stick etc. sit on the USB 3 side only: with USB 2 alone nothing showed up.
+- NM profile "lan" (any wired but usb0, DHCP); ssh host b0s-lan = ztos.fritz.box.
+- DP on the dock with USB 3 up: dpup (TCA sysmode 3), DPCD/EDID fine. Don't run "phy" (reboots
+  the PHY under USB 3).
+
 ## 2026-11-28: HDMI step 2: USBDP PHY in DP mode; Wi-Fi latency fixed
 - DP lanes never acked (DP_CONFIG12 req stuck, then SError in post_init): the USBDP PHY's resistor
   tune never ran. USB DRD HSP_MISC (0x10aa0114) routes rtune to the eUSB PHY only in the USB 2
