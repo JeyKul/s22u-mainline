@@ -25,7 +25,11 @@
   - Partial thread groups work: the old "whole groups" hack made meta copy threads past the edge write
     into the next row (random wrong pixels at odd widths). Hack removed.
   - Ray tracing off (descriptor_buffer tests hung in RADV's BVH build shader; not needed for games now).
-  - GravityMark still hangs (frame ~3): CP waits on CS_PARTIAL_FLUSH after a full-screen 8x8 compute pass
+  - FIXED GravityMark (runs start to end): ACO's gfx11 early VGPR release (s_sendmsg dealloc_vgprs
+    after the last stores, only in VGPR-heavy shaders, e.g. its 96-VGPR full-screen passes) races on
+    the Xclipse; off (aco_insert_waitcnt.cpp). The hang was load/timing dependent: the shader-bisect
+    boundary was noise (dw 337 cut hung 1 of 2), GPU pinned at 303 MHz hung the same.
+  - (history) GravityMark hang (frame ~3): CP waits on CS_PARTIAL_FLUSH after a full-screen 8x8 compute pass
     (45x88 groups, RSRC1 0x602c00xx = WGP+MEM_ORDERED, RSRC2 0x98e), no wave alive; same with wave32.
     Not GDS, partial TGs, src_scc (tools/isa/scc_op.s runs). Shader VAs change per run: capture the code
     with XCDUMPVA=<COMPUTE_PGM at hang> in the same run (tools/gm-hang.sh).

@@ -239,6 +239,27 @@ index 455d9bb..4cf3ea2 100644
     /* per BB ctx */
     delay_ctx ctx(program);
  
+diff --git a/src/amd/compiler/aco_insert_waitcnt.cpp b/src/amd/compiler/aco_insert_waitcnt.cpp
+index 1439b78..af88095 100644
+--- a/src/amd/compiler/aco_insert_waitcnt.cpp
++++ b/src/amd/compiler/aco_insert_waitcnt.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "util/u_xclipse.h"
+ #include "aco_builder.h"
+ #include "aco_ir.h"
+ 
+@@ -942,7 +943,7 @@ emit_depctr(wait_ctx& ctx, std::vector<aco_ptr<Instruction>>& instructions, depc
+ void
+ deallocate_vgprs(wait_ctx& ctx, std::vector<aco_ptr<Instruction>>& instructions)
+ {
+-   if (ctx.gfx_level < GFX11)
++   if (ctx.gfx_level < GFX11 || util_xclipse920())
+       return;
+ 
+    /* New waves are likely not vgpr limited. */
 diff --git a/src/amd/compiler/aco_interface.cpp b/src/amd/compiler/aco_interface.cpp
 index e6dae47..6fcd20c 100644
 --- a/src/amd/compiler/aco_interface.cpp

@@ -3,7 +3,7 @@
 // Build: gcc -O2 -o gpurun gpurun.c $(pkg-config --cflags --libs libdrm_amdgpu)
 // Run:   ./gpurun shader.bin [threads=64] [wave32=1] [rsrc1] [rsrc2] [timeout_ms]
 // Shader args: s[0:1] = data buffer VA (64 KiB, prefilled 0xaaaaaaaa).
-// GPURUN_UD=a,b,lo,hi,...: user SGPR values ("lo"/"hi": data VA).
+// GPURUN_UD=a,b,lo,hi,...: user SGPR values ("lo"/"hi": data VA). GPURUN_GROUPS=x,y: workgroup grid.
 // GPURUN_EOPWAIT=<RELEASE_MEM dw1 hex>: end the IB with RELEASE_MEM to data+0xf000 and WAIT_REG_MEM on it.
 // Prints the first 64 dwords of the buffer after the dispatch.
 #include <amdgpu.h>
@@ -108,9 +108,12 @@ int main(int argc, char **argv)
 	sh(ib, &n, 0xb868, 1, &all);		/* SE3 */
 	sh(ib, &n, 0xb860, 1, &zero);		/* COMPUTE_TMPRING_SIZE */
 	sh(ib, &n, 0xb900, nuser, user);	/* COMPUTE_USER_DATA_0.. */
+	unsigned gx = 1, gy = 1;	/* GPURUN_GROUPS=x,y: workgroup grid */
+	if (getenv("GPURUN_GROUPS"))
+		sscanf(getenv("GPURUN_GROUPS"), "%u,%u", &gx, &gy);
 	ib[n++] = PKT3(DISPATCH_DIRECT, 3);
-	ib[n++] = 1;
-	ib[n++] = 1;
+	ib[n++] = gx;
+	ib[n++] = gy;
 	ib[n++] = 1;
 	ib[n++] = 1 | (1 << 2) | (w32 ? 1 << 15 : 0);	/* COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN */
 	if (getenv("GPURUN_EOPWAIT")) {	/* RADV-style in-IB barrier after the dispatch */

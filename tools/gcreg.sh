@@ -15,5 +15,5 @@ for r in "$@"; do
 	cmd+="echo 'rd $a' > \$G; dmesg | tail -1 | sed 's/.*= //';"
 	names+=("$r")
 done
-mapfile -t vals < <(ssh -F "$TOP/tools/ssh_config" b0s "$cmd")
+mapfile -t vals < <(ssh -F "$TOP/tools/ssh_config" "${B0S_HOST:-b0s}" "$cmd")
 for i in "${!names[@]}"; do printf "%-44s %s\n" "${names[$i]}" "${vals[$i]}"; done

@@ -8,7 +8,7 @@ set -euo pipefail
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 W=${XC_WORK:-$HOME/s22u-android}
 SR=$W/sysroot B=$W/mesa-build ST=$W/stage
-SSH=(ssh -F "$TOP/tools/ssh_config" b0s)
+SSH=(ssh -F "$TOP/tools/ssh_config" ${B0S_HOST:-b0s})
 export PATH=$W/venv/bin:$PATH
 
 sysroot() {
