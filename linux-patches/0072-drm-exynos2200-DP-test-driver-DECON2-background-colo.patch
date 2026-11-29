@@ -1,7 +1,7 @@
 From e0b8121f2a30399433eb755ec073ecb919f279ee Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 21:56:22 +0100
-Subject: [PATCH 72/79] drm/exynos2200: DP test driver: DECON2
+Subject: [PATCH 72/80] drm/exynos2200: DP test driver: DECON2
  background-colour bring-up, DP video from DECON
 
 decon2 [rrggbb]: DECON2 (DP-only DECON) in video mode, blender background

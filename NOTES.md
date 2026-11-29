@@ -1,5 +1,36 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-29: Wi-Fi: stock DHD runs (480 Mbit/s), brcmfmac TX status still missing
+- Samsung's bcmdhd (src/bcmdhd, tools/build-bcmdhd.sh, CONFIG_B0S: no prealloc pool/OOB wake,
+  no module/CIS naming, no runtime PM, cipher list without duplicates) loads on our kernel and
+  PCIe driver: 300/300 pings 3.7 ms, 100 MB in 1.7 s (~60 MB/s). PCIe glue is fine.
+  Use: blacklist brcmfmac, NM unmanaged wlan*, `insmod /root/dhd.ko firmware_path=brcm/
+  brcmfmac4389c1-pcie.bin nvram_path=brcm/brcmfmac4389c1-pcie.txt clm_path=brcm/...clm_blob`,
+  wpa_supplicant by hand. Limits: powers up once per boot (WLAN_EN held by PCIe driver), NM
+  activation fails (config-failed), dev_addr_check WARNs.
+- DHD reference values: host_cap 0x10823407 (v7, HOSTRDY, NO_OOB_DW, INBAND_DW, EXT_TRAP, UR,
+  EDL), ring doorbells PCIe2 0x140 (no DAR), host ready and mailbox data on DB1 0x144 =
+  0x12345678, doorbell values 0xFF<id><wr> / 0xDD<id><rd>, MSI mode (intstatus not read),
+  rings: rxpost 2048, txcpl 2048, rxcpl 1024, BE flowring to the AP 2048, flowids from the top,
+  max_rxbufpost 1535, one TX status per packet.
+- brcmfmac fixes (in tree): rx pktid 0 never used (fw console "Frag indicating filled up but
+  actually not ... old pktid:0" = the old 1.5 MB stall), MSI glue re-arm when the drain limit
+  hits, 4389 ring sizes, host_cap 0x00821407 + host trap buffer, DHD doorbells, MSI ISR without
+  mailboxint check (fw clears it; otherwise ioctls "time out" with completions in the ring),
+  oneshot IRQ, flowrings top-down 2048 deep, debugfs `rings` (indices, idxbuf, txcpl items),
+  CONFIG_BRCMDBG + firmware console (modprobe.d/brcmfmac-dbg.conf debug=0x100000).
+- firmware asserts at pc 27088a = its assert routine; caller 0x22d41a = host_cap parse:
+  non-zero host_cap without HOSTRDY -> assert; INBAND_DW needs DS ACK (NAK -> "DS ACK not
+  received" -> assert), so host_cap has NO_OOB_DW only.
+- Open (brcmfmac): data frames go out but the fw sends TX status only for EAPOL-type frames
+  (4 per boot) and never moves the flowring read index (stays 2): host skbs never freed, TX
+  stalls under load. Same with TCM indices, low/high flowids, 512/2048 items. Not a doorbell or
+  index-location problem; next: diff fw-visible state DHD vs brcmfmac at association (iovars,
+  wsec/wpa_auth, key install path) and the TX post rsvd/phase fields.
+- Plan: stay on brcmfmac (same fw/HW works under DHD -> host-side difference, few left).
+  Next: log every H2D message/iovar DHD sends from insmod to first ping, diff against brcmfmac.
+  The DHD port lives only in src/bcmdhd (not in the repo; Makefile/glue/wl_cfg80211 edits).
+
 ## 2026-11-29: GPU: Samsung-vs-RADV capability diff, VK-CTS on the phone, five Xclipse rules
 - GravityMark hang 1: the user's command ran Xwayland/GravityMark with a clean env = distro Mesa
   (gfx10.3 shaders). /etc/ld.so.conf.d/00-mesa-xc.conf + /etc/vulkan/icd.d: Xclipse Mesa for everything.

@@ -1,0 +1,560 @@
+From 0994670ce1cb642cd04e03b86959b132422b6d04 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 19:37:31 +0100
+Subject: [PATCH 80/80] wip: BCM4389 brcmfmac: DHD host caps, doorbells, MSI
+ mode, pktid 0, ring sizes, debugfs rings
+
+PCI: exynos2200: re-arm the MSI glue when MSIs keep coming.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../broadcom/brcm80211/brcmfmac/flowring.c    |  26 ++-
+ .../broadcom/brcm80211/brcmfmac/msgbuf.c      |  22 +-
+ .../broadcom/brcm80211/brcmfmac/pcie.c        | 217 +++++++++++++++++-
+ drivers/pci/controller/dwc/pcie-exynos2200.c  |  12 +-
+ 4 files changed, 257 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/flowring.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/flowring.c
+index 35cbcea0a..de64fac1d 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/flowring.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/flowring.c
+@@ -13,6 +13,7 @@
+ #include "debug.h"
+ #include "bus.h"
+ #include "proto.h"
++#include <brcm_hw_ids.h>
+ #include "flowring.h"
+ #include "msgbuf.h"
+ #include "common.h"
+@@ -138,12 +139,27 @@ u32 brcmf_flowring_create(struct brcmf_flowring *flow, u8 da[ETH_ALEN],
+ 		hash_idx &= (BRCMF_FLOWRING_HASHSIZE - 1);
+ 	}
+ 	if (found) {
+-		for (i = 0; i < flow->nrofrings; i++) {
+-			if (flow->rings[i] == NULL)
+-				break;
++		struct brcmf_bus *bus_if = dev_get_drvdata(flow->dev);
++
++		/*
++		 * BCM4389: hand out flowrings from the top, as Broadcom's DHD does; on the
++		 * low ids the firmware sends no tx status for data frames.
++		 */
++		if (bus_if && bus_if->chip == BRCM_CC_4389_CHIP_ID) {
++			for (i = flow->nrofrings; i > 0; i--)
++				if (flow->rings[i - 1] == NULL)
++					break;
++			if (!i)
++				return -ENOMEM;
++			i--;
++		} else {
++			for (i = 0; i < flow->nrofrings; i++) {
++				if (flow->rings[i] == NULL)
++					break;
++			}
++			if (i == flow->nrofrings)
++				return -ENOMEM;
+ 		}
+-		if (i == flow->nrofrings)
+-			return -ENOMEM;
+ 
+ 		ring = kzalloc_obj(*ring, GFP_ATOMIC);
+ 		if (!ring)
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+index 5c883b76e..09019e991 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+@@ -13,6 +13,7 @@
+ #include <linux/etherdevice.h>
+ 
+ #include <brcmu_utils.h>
++#include <brcm_hw_ids.h>
+ #include <brcmu_wifi.h>
+ 
+ #include "core.h"
+@@ -340,8 +341,12 @@ brcmf_msgbuf_alloc_pktid(struct device *dev,
+ 	count = 0;
+ 	do {
+ 		(*idx)++;
++		/*
++		 * Packet id 0 means "no packet" to the firmware (DHD never uses it): BCM4389
++		 * stops refilling rx fragments when an rx buffer with id 0 comes round.
++		 */
+ 		if (*idx == pktids->array_size)
+-			*idx = 0;
++			*idx = 1;
+ 		if (array[*idx].allocated.counter == 0)
+ 			if (atomic_cmpxchg(&array[*idx].allocated, 0, 1) == 0)
+ 				break;
+@@ -545,6 +550,13 @@ static void brcmf_msgbuf_rxreorder(struct brcmf_if *ifp, struct sk_buff *skb)
+ {
+ }
+ 
++/* BCM4389: DHD's "htput" flowring size; the firmware sends no tx status on smaller rings */
++static u16 brcmf_msgbuf_flowring_items(struct brcmf_msgbuf *msgbuf)
++{
++	return msgbuf->drvr->bus_if->chip == BRCM_CC_4389_CHIP_ID ? 2048 :
++	       BRCMF_H2D_TXFLOWRING_MAX_ITEM;
++}
++
+ static void
+ brcmf_msgbuf_remove_flowring(struct brcmf_msgbuf *msgbuf, u16 flowid)
+ {
+@@ -553,7 +565,7 @@ brcmf_msgbuf_remove_flowring(struct brcmf_msgbuf *msgbuf, u16 flowid)
+ 
+ 	brcmf_dbg(MSGBUF, "Removing flowring %d\n", flowid);
+ 
+-	dma_sz = BRCMF_H2D_TXFLOWRING_MAX_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
++	dma_sz = brcmf_msgbuf_flowring_items(msgbuf) * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
+ 	dma_buf = msgbuf->flowrings[flowid]->buf_addr;
+ 	dma_free_coherent(msgbuf->drvr->bus_if->dev, dma_sz, dma_buf,
+ 			  msgbuf->flowring_dma_handle[flowid]);
+@@ -617,7 +629,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
+ 	int err;
+ 
+ 	flowid = work->flowid;
+-	dma_sz = BRCMF_H2D_TXFLOWRING_MAX_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
++	dma_sz = brcmf_msgbuf_flowring_items(msgbuf) * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
+ 	dma_buf = dma_alloc_coherent(msgbuf->drvr->bus_if->dev, dma_sz,
+ 				     &msgbuf->flowring_dma_handle[flowid],
+ 				     GFP_KERNEL);
+@@ -628,7 +640,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
+ 	}
+ 
+ 	brcmf_commonring_config(msgbuf->flowrings[flowid],
+-				BRCMF_H2D_TXFLOWRING_MAX_ITEM,
++				brcmf_msgbuf_flowring_items(msgbuf),
+ 				BRCMF_H2D_TXFLOWRING_ITEMSIZE, dma_buf);
+ 
+ 	commonring = msgbuf->commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
+@@ -653,7 +665,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
+ 	address = (u64)msgbuf->flowring_dma_handle[flowid];
+ 	create->flow_ring_addr.high_addr = cpu_to_le32(address >> 32);
+ 	create->flow_ring_addr.low_addr = cpu_to_le32(address & 0xffffffff);
+-	create->max_items = cpu_to_le16(BRCMF_H2D_TXFLOWRING_MAX_ITEM);
++	create->max_items = cpu_to_le16(brcmf_msgbuf_flowring_items(msgbuf));
+ 	create->len_item = cpu_to_le16(BRCMF_H2D_TXFLOWRING_ITEMSIZE);
+ 
+ 	brcmf_dbg(MSGBUF, "Send Flow Create Req flow ID %d for peer %pM prio %d ifindex %d\n",
+diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+index eb3c283ee..51f2e1591 100644
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -239,6 +239,14 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
+ #define BRCMF_SHARED_DMA_SCRATCH_ADDR_OFFSET	56
+ #define BRCMF_SHARED_DMA_RINGUPD_LEN_OFFSET	64
+ #define BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET	68
++#define BRCMF_SHARED_HOST_CAP_OFFSET		84
++#define BRCMF_SHARED_HOST_TRAP_ADDR_OFFSET	88
++#define BRCMF_HOST_TRAP_BUF_LEN			4096
++
++#define BRCMF_HOSTCAP_H2D_ENABLE_HOSTRDY	0x00000400
++#define BRCMF_HOSTCAP_DS_NO_OOB_DW		0x00001000
++#define BRCMF_HOSTCAP_EXTENDED_TRAP_DATA	0x00020000
++#define BRCMF_HOSTCAP_UR_FW_NO_TRAP		0x00800000
+ 
+ #define BRCMF_RING_H2D_RING_COUNT_OFFSET	0
+ #define BRCMF_RING_D2H_RING_COUNT_OFFSET	1
+@@ -319,6 +327,8 @@ struct brcmf_pcie_shared_info {
+ 	dma_addr_t scratch_dmahandle;
+ 	void *ringupd;
+ 	dma_addr_t ringupd_dmahandle;
++	void *trapbuf;
++	dma_addr_t trapbuf_dmahandle;
+ 	u8 version;
+ };
+ 
+@@ -467,6 +477,17 @@ static const struct brcmf_pcie_reginfo brcmf_reginfo_64 = {
+ 	.int_fn0 = 0,
+ };
+ 
++/* BCM4389: 64-bit interrupt registers, but DHD's doorbells (PCIe2 DB0/DB1, not DAR) */
++static const struct brcmf_pcie_reginfo brcmf_reginfo_4389 = {
++	.intmask = BRCMF_PCIE_64_PCIE2REG_INTMASK,
++	.mailboxint = BRCMF_PCIE_64_PCIE2REG_MAILBOXINT,
++	.mailboxmask = BRCMF_PCIE_64_PCIE2REG_MAILBOXMASK,
++	.h2d_mailbox_0 = BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_0,
++	.h2d_mailbox_1 = BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_1,
++	.int_d2h_db = BRCMF_PCIE_64_MB_INT_D2H_DB,
++	.int_fn0 = 0,
++};
++
+ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 			     struct brcmf_fw_request *fwreq);
+ static struct brcmf_fw_request *
+@@ -833,6 +854,11 @@ brcmf_pcie_send_mb_data(struct brcmf_pciedev_info *devinfo, u32 htod_mb_data)
+ 	}
+ 
+ 	brcmf_pcie_write_tcm32(devinfo, addr, htod_mb_data);
++	/* BCM4389: DHD signals mailbox data on doorbell 1, not the config space mailbox */
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID) {
++		brcmf_pcie_write_reg32(devinfo, BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_1, 0x12345678);
++		return 0;
++	}
+ 	pci_write_config_dword(devinfo->pdev, BRCMF_PCIE_REG_SBMBX, 1);
+ 
+ 	/* Send mailbox interrupt twice as a hardware workaround */
+@@ -974,7 +1000,17 @@ static void brcmf_pcie_intr_enable(struct brcmf_pciedev_info *devinfo)
+ 
+ static void brcmf_pcie_hostready(struct brcmf_pciedev_info *devinfo)
+ {
+-	if (devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1)
++	if (!(devinfo->shared.flags & BRCMF_PCIE_SHARED_HOSTRDY_DB1))
++		return;
++	/* BCM4389: DHD rings host ready on the PCIe2 doorbell 1, never the DAR one */
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID) {
++		brcmf_pcie_write_reg32(devinfo, BRCMF_PCIE_PCIE2REG_H2D_MAILBOX_1,
++				       0x12345678);
++		msleep(200);
++		dev_info(&devinfo->pdev->dev, "hostready: mbint %08x shared %08x\n",
++			 brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint),
++			 brcmf_pcie_read_tcm32(devinfo, devinfo->shared.tcm_base_address));
++	} else
+ 		brcmf_pcie_write_reg32(devinfo,
+ 				       devinfo->reginfo->h2d_mailbox_1, 1);
+ }
+@@ -983,6 +1019,12 @@ static irqreturn_t brcmf_pcie_quick_check_isr(int irq, void *arg)
+ {
+ 	struct brcmf_pciedev_info *devinfo = (struct brcmf_pciedev_info *)arg;
+ 
++	/*
++	 * BCM4389 (MSI, host_cap set) clears the mailbox status itself, as in DHD's MSI mode:
++	 * the MSI alone means work, and it is not shared.
++	 */
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID)
++		return IRQ_WAKE_THREAD;	/* oneshot: the MSI stays masked until the thread is done */
+ 	if (brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint)) {
+ 		brcmf_pcie_intr_disable(devinfo);
+ 		brcmf_dbg(PCIE, "Enter\n");
+@@ -1000,9 +1042,12 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
+ 	devinfo->in_irq = true;
+ 	status = brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint);
+ 	brcmf_dbg(PCIE, "Enter %x\n", status);
+-	if (status) {
++	if (status)
+ 		brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->mailboxint,
+ 				       status);
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID)
++		status |= devinfo->reginfo->int_fn0 | devinfo->reginfo->int_d2h_db;
++	if (status) {
+ 		if (status & devinfo->reginfo->int_fn0)
+ 			brcmf_pcie_handle_mb_data(devinfo);
+ 		if (status & devinfo->reginfo->int_d2h_db) {
+@@ -1022,7 +1067,8 @@ static irqreturn_t brcmf_pcie_isr_thread(int irq, void *arg)
+ 		brcmf_fw_crashed(&devinfo->pdev->dev);
+ 		return -EIO;
+ 	}
+-	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP)
++	if (devinfo->state == BRCMFMAC_PCIE_STATE_UP &&
++	    devinfo->ci->chip != BRCM_CC_4389_CHIP_ID)
+ 		brcmf_pcie_intr_enable(devinfo);
+ 	devinfo->in_irq = false;
+ 	return IRQ_HANDLED;
+@@ -1040,7 +1086,8 @@ static int brcmf_pcie_request_irq(struct brcmf_pciedev_info *devinfo)
+ 
+ 	pci_enable_msi(pdev);
+ 	if (request_threaded_irq(pdev->irq, brcmf_pcie_quick_check_isr,
+-				 brcmf_pcie_isr_thread, IRQF_SHARED,
++				 brcmf_pcie_isr_thread,
++				 devinfo->ci->chip == BRCM_CC_4389_CHIP_ID ? IRQF_ONESHOT : IRQF_SHARED,
+ 				 "brcmf_pcie_intr", devinfo)) {
+ 		pci_disable_msi(pdev);
+ 		brcmf_err(bus, "Failed to request IRQ %d\n", pdev->irq);
+@@ -1094,6 +1141,14 @@ static int brcmf_pcie_ring_mb_write_rptr(void *ctx)
+ 		  commonring->w_ptr, ring->id);
+ 
+ 	devinfo->write_ptr(devinfo, ring->r_idx_addr, commonring->r_ptr);
++	/*
++	 * BCM4389 with DMA indices syncs its index copies only on a doorbell: DHD rings one
++	 * with the read index after consuming a completion ring ("so that dongle will sync the
++	 * DMA indices"). Without it TX completions and flowring read indices go stale.
++	 */
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID)
++		brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->h2d_mailbox_0,
++				       0xdd000000 | (ring->id << 16) | commonring->r_ptr);
+ 
+ 	return 0;
+ }
+@@ -1138,6 +1193,18 @@ static int brcmf_pcie_ring_mb_ring_bell(void *ctx)
+ 		brcmf_fw_crashed(&devinfo->pdev->dev);
+ 		return -EIO;
+ 	}
++	/*
++	 * BCM4389: DHD's doorbell value, write update of ring <id> (DHD numbers flowrings after
++	 * the five common rings) with the new write index.
++	 */
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID) {
++		u32 id = ring->id < BRCMF_NROF_H2D_COMMON_MSGRINGS ? ring->id :
++			 ring->id + BRCMF_NROF_D2H_COMMON_MSGRINGS;
++
++		brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->h2d_mailbox_0,
++				       0xff000000 | (id << 16) | ring->commonring.w_ptr);
++		return 0;
++	}
+ 	/* Any arbitrary value will do, lets use 1 */
+ 	brcmf_pcie_write_reg32(devinfo, devinfo->reginfo->h2d_mailbox_0, 1);
+ 
+@@ -1203,6 +1270,21 @@ brcmf_pcie_init_dmabuffer_for_device(struct brcmf_pciedev_info *devinfo,
+ }
+ 
+ 
++/*
++ * BCM4389 firmware asks for 1535 rx buffers and stops reading the rx post ring at its first wrap
++ * when it has fewer entries. Broadcom's DHD runs these "htput" chips with larger rings.
++ */
++static u32 brcmf_pcie_ring_max_item(struct brcmf_pciedev_info *devinfo, u32 ring_id)
++{
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID) {
++		if (ring_id == BRCMF_H2D_MSGRING_RXPOST_SUBMIT)
++			return 2048;
++		if (ring_id == BRCMF_D2H_MSGRING_TX_COMPLETE)
++			return 2048;
++	}
++	return brcmf_ring_max_item[ring_id];
++}
++
+ static struct brcmf_pcie_ringbuf *
+ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
+ 			      u32 tcm_ring_phys_addr)
+@@ -1213,13 +1295,14 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
+ 	u32 size;
+ 	u32 addr;
+ 	const u32 *ring_itemsize_array;
++	u32 max_item = brcmf_pcie_ring_max_item(devinfo, ring_id);
+ 
+ 	if (devinfo->shared.version < BRCMF_PCIE_SHARED_VERSION_7)
+ 		ring_itemsize_array = brcmf_ring_itemsize_pre_v7;
+ 	else
+ 		ring_itemsize_array = brcmf_ring_itemsize;
+ 
+-	size = brcmf_ring_max_item[ring_id] * ring_itemsize_array[ring_id];
++	size = max_item * ring_itemsize_array[ring_id];
+ 	dma_buf = brcmf_pcie_init_dmabuffer_for_device(devinfo, size,
+ 			tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
+ 			&dma_handle);
+@@ -1227,7 +1310,7 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
+ 		return NULL;
+ 
+ 	addr = tcm_ring_phys_addr + BRCMF_RING_MAX_ITEM_OFFSET;
+-	brcmf_pcie_write_tcm16(devinfo, addr, brcmf_ring_max_item[ring_id]);
++	brcmf_pcie_write_tcm16(devinfo, addr, max_item);
+ 	addr = tcm_ring_phys_addr + BRCMF_RING_LEN_ITEMS_OFFSET;
+ 	brcmf_pcie_write_tcm16(devinfo, addr, ring_itemsize_array[ring_id]);
+ 
+@@ -1237,7 +1320,7 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
+ 				  dma_handle);
+ 		return NULL;
+ 	}
+-	brcmf_commonring_config(&ring->commonring, brcmf_ring_max_item[ring_id],
++	brcmf_commonring_config(&ring->commonring, max_item,
+ 				ring_itemsize_array[ring_id], dma_buf);
+ 	ring->dma_handle = dma_handle;
+ 	ring->devinfo = devinfo;
+@@ -1466,6 +1549,12 @@ brcmf_pcie_release_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+ 				  devinfo->shared.scratch_dmahandle);
+ 		devinfo->shared.scratch = NULL;
+ 	}
++	if (devinfo->shared.trapbuf) {
++		dma_free_coherent(&devinfo->pdev->dev, BRCMF_HOST_TRAP_BUF_LEN,
++				  devinfo->shared.trapbuf,
++				  devinfo->shared.trapbuf_dmahandle);
++		devinfo->shared.trapbuf = NULL;
++	}
+ 	if (devinfo->shared.ringupd) {
+ 		dma_free_coherent(&devinfo->pdev->dev,
+ 				  BRCMF_DMA_D2H_RINGUPD_BUF_LEN,
+@@ -1475,6 +1564,36 @@ brcmf_pcie_release_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+ 	}
+ }
+ 
++/*
++ * BCM4389: the shared area is DHD's newer layout (host SCB where brcmfmac's ring update buffer
++ * was, then flags2, host_cap and the host trap buffer). Tell the firmware what the host does,
++ * with the bits Broadcom's DHD sets for it: IPC version, host ready doorbell (the firmware
++ * asserts without it once host_cap is set), no device wake at all (DHD's "deep sleep off"),
++ * extended trap data into a host buffer, no trap on unsupported requests.
++ */
++static int brcmf_pcie_init_host_cap(struct brcmf_pciedev_info *devinfo)
++{
++	u32 base = devinfo->shared.tcm_base_address;
++	u64 address;
++
++	devinfo->shared.trapbuf = dma_alloc_coherent(&devinfo->pdev->dev,
++						     BRCMF_HOST_TRAP_BUF_LEN,
++						     &devinfo->shared.trapbuf_dmahandle,
++						     GFP_KERNEL);
++	if (!devinfo->shared.trapbuf)
++		return -ENOMEM;
++	address = (u64)devinfo->shared.trapbuf_dmahandle;
++	brcmf_pcie_write_tcm32(devinfo, base + BRCMF_SHARED_HOST_TRAP_ADDR_OFFSET,
++			       address & 0xffffffff);
++	brcmf_pcie_write_tcm32(devinfo, base + BRCMF_SHARED_HOST_TRAP_ADDR_OFFSET + 4,
++			       address >> 32);
++	brcmf_pcie_write_tcm32(devinfo, base + BRCMF_SHARED_HOST_CAP_OFFSET,
++			       devinfo->shared.version | BRCMF_HOSTCAP_H2D_ENABLE_HOSTRDY |
++			       BRCMF_HOSTCAP_DS_NO_OOB_DW | BRCMF_HOSTCAP_EXTENDED_TRAP_DATA |
++			       BRCMF_HOSTCAP_UR_FW_NO_TRAP);
++	return 0;
++}
++
+ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+ {
+ 	struct brcmf_bus *bus = dev_get_drvdata(&devinfo->pdev->dev);
+@@ -1506,6 +1625,9 @@ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+ 	if (!devinfo->shared.ringupd)
+ 		goto fail;
+ 
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID)
++		return brcmf_pcie_init_host_cap(devinfo);
++
+ 	addr = devinfo->shared.tcm_base_address +
+ 	       BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET;
+ 	address = (u64)devinfo->shared.ringupd_dmahandle;
+@@ -1716,7 +1838,8 @@ brcmf_pcie_init_share_ram_info(struct brcmf_pciedev_info *devinfo,
+ 	}
+ 
+ 	/* check firmware support dma indicies */
+-	if (shared->flags & BRCMF_PCIE_SHARED_DMA_INDEX) {
++	if ((shared->flags & BRCMF_PCIE_SHARED_DMA_INDEX) &&
++	    devinfo->ci->chip != BRCM_CC_4389_CHIP_ID) {
+ 		if (shared->flags & BRCMF_PCIE_SHARED_DMA_2B_IDX)
+ 			devinfo->dma_idx_sz = sizeof(u16);
+ 		else
+@@ -2309,6 +2432,24 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
+ 
+ fail:
+ 	brcmf_err(bus, "Dongle setup failed\n");
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID) {
++		int i;
++
++		dev_info(dev, "mbint %08x intmask %08x h2d_mb %08x d2h_mb %08x\n",
++			 brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint),
++			 brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxmask),
++			 brcmf_pcie_read_tcm32(devinfo, devinfo->shared.htod_mb_data_addr),
++			 brcmf_pcie_read_tcm32(devinfo, devinfo->shared.dtoh_mb_data_addr));
++		for (i = 0; i < BRCMF_NROF_COMMON_MSGRINGS; i++) {
++			struct brcmf_pcie_ringbuf *r = devinfo->shared.commonrings[i];
++
++			if (r)
++				dev_info(dev, "ring %d host r %u w %u dev r %u w %u\n", i,
++					 r->commonring.r_ptr, r->commonring.w_ptr,
++					 devinfo->read_ptr(devinfo, r->r_idx_addr),
++					 devinfo->read_ptr(devinfo, r->w_idx_addr));
++		}
++	}
+ 	brcmf_pcie_bus_console_read(devinfo, true);
+ 	brcmf_fw_crashed(dev);
+ 	device_release_driver(dev);
+@@ -2458,6 +2599,61 @@ DEFINE_SIMPLE_ATTRIBUTE(brcmf_pcie_console_interval_fops,
+ 			brcmf_pcie_console_interval_set,
+ 			"%llu\n");
+ 
++static void brcmf_pcie_ring_show(struct seq_file *s, const char *name, int id,
++				 struct brcmf_pcie_ringbuf *ring)
++{
++	struct brcmf_pciedev_info *devinfo = ring->devinfo;
++	struct brcmf_commonring *cr = &ring->commonring;
++
++	seq_printf(s, "%-8s %3d depth %4u host r %4u w %4u  dev r %4u w %4u%s\n", name, id,
++		   cr->depth, cr->r_ptr, cr->w_ptr,
++		   devinfo->read_ptr(devinfo, ring->r_idx_addr),
++		   devinfo->read_ptr(devinfo, ring->w_idx_addr),
++		   cr->was_full ? " full" : "");
++}
++
++/* rings: host and device read/write indices of every ring, mailbox and shared flags */
++static int brcmf_pcie_rings_show(struct seq_file *s, void *data)
++{
++	struct brcmf_bus *bus_if = dev_get_drvdata(s->private);
++	struct brcmf_pciedev_info *devinfo = bus_if->bus_priv.pcie->devinfo;
++	static const char * const names[] = { "ctrlsub", "rxpost", "ctrlcpl", "txcpl", "rxcpl" };
++	int i;
++
++	if (devinfo->state != BRCMFMAC_PCIE_STATE_UP)
++		return -EIO;
++	seq_printf(s, "shared flags %08x flags2 %08x host_cap %08x flags3 %08x lfrags %u\n",
++		   brcmf_pcie_read_tcm32(devinfo, devinfo->shared.tcm_base_address),
++		   brcmf_pcie_read_tcm32(devinfo, devinfo->shared.tcm_base_address + 80),
++		   brcmf_pcie_read_tcm32(devinfo, devinfo->shared.tcm_base_address + 84),
++		   brcmf_pcie_read_tcm32(devinfo, devinfo->shared.tcm_base_address + 108),
++		   brcmf_pcie_read_tcm16(devinfo, devinfo->shared.tcm_base_address + 32));
++	seq_printf(s, "mbint %08x mbmask %08x\n",
++		   brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint),
++		   brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxmask));
++	for (i = 0; i < BRCMF_NROF_COMMON_MSGRINGS; i++)
++		if (devinfo->shared.commonrings[i])
++			brcmf_pcie_ring_show(s, names[i], i, devinfo->shared.commonrings[i]);
++	for (i = 0; i < devinfo->shared.max_flowrings; i++)
++		if (devinfo->shared.flowrings[i].commonring.inited)
++			brcmf_pcie_ring_show(s, "flow", i, &devinfo->shared.flowrings[i]);
++	seq_printf(s, "idxbuf %u bytes, sub %u cpl %u, rings %08x\n", devinfo->idxbuf_sz,
++		   devinfo->shared.max_submissionrings, devinfo->shared.max_completionrings,
++		   devinfo->shared.ring_info_addr);
++	if (devinfo->idxbuf)
++		seq_hex_dump(s, "", DUMP_PREFIX_OFFSET, 32, 4, devinfo->idxbuf,
++			     devinfo->idxbuf_sz, false);
++	if (devinfo->shared.commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE]) {
++		struct brcmf_commonring *cr =
++			&devinfo->shared.commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE]->commonring;
++
++		seq_puts(s, "txcpl items 0-15:\n");
++		seq_hex_dump(s, "", DUMP_PREFIX_OFFSET, 24, 4, cr->buf_addr,
++			     16 * cr->item_len, false);
++	}
++	return 0;
++}
++
+ static void brcmf_pcie_debugfs_create(struct device *dev)
+ {
+ 	struct brcmf_bus *bus_if = dev_get_drvdata(dev);
+@@ -2473,6 +2669,7 @@ static void brcmf_pcie_debugfs_create(struct device *dev)
+ 
+ 	debugfs_create_file("console_interval", 0644, dentry, devinfo,
+ 			    &brcmf_pcie_console_interval_fops);
++	brcmf_debugfs_add_entry(drvr, "rings", brcmf_pcie_rings_show);
+ }
+ 
+ #else
+@@ -2555,7 +2752,9 @@ brcmf_pcie_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ 	}
+ 
+ 	core = brcmf_chip_get_core(devinfo->ci, BCMA_CORE_PCIE2);
+-	if (core->rev >= 64)
++	if (devinfo->ci->chip == BRCM_CC_4389_CHIP_ID)
++		devinfo->reginfo = &brcmf_reginfo_4389;
++	else if (core->rev >= 64)
+ 		devinfo->reginfo = &brcmf_reginfo_64;
+ 	else
+ 		devinfo->reginfo = &brcmf_reginfo_default;
+diff --git a/drivers/pci/controller/dwc/pcie-exynos2200.c b/drivers/pci/controller/dwc/pcie-exynos2200.c
+index e9b2e06a0..e3ef7190e 100644
+--- a/drivers/pci/controller/dwc/pcie-exynos2200.c
++++ b/drivers/pci/controller/dwc/pcie-exynos2200.c
+@@ -316,7 +316,9 @@ static irqreturn_t e22_irq(int irq, void *data)
+ 		dev_err_ratelimited(ep->pci.dev, "completion timeout\n");
+ 	/*
+ 	 * The glue latches only the rising edge of the DW MSI output: an MSI that arrives
+-	 * while the status is being handled would wait for the next one. Drain until empty.
++	 * while the status is being handled would wait for the next one. Drain until empty;
++	 * if MSIs keep coming, mask and unmask them all: the output drops and the next rising
++	 * edge brings us back here (otherwise it stays high and no interrupt ever comes again).
+ 	 */
+ 	if (i2 & IRQ2_MSI) {
+ 		int n = 16;
+@@ -324,6 +326,14 @@ static irqreturn_t e22_irq(int irq, void *data)
+ 		do
+ 			dw_handle_msi_irq(&ep->pci.pp);
+ 		while (dw_pcie_readl_dbi(&ep->pci, PCIE_MSI_INTR0_STATUS) && --n);
++		if (!n) {
++			u32 mask = dw_pcie_readl_dbi(&ep->pci, PCIE_MSI_INTR0_MASK);
++
++			dev_warn_once(ep->pci.dev, "MSIs kept coming: re-arming the glue\n");
++			dw_pcie_writel_dbi(&ep->pci, PCIE_MSI_INTR0_MASK, ~0);
++			dw_pcie_readl_dbi(&ep->pci, PCIE_MSI_INTR0_MASK);
++			dw_pcie_writel_dbi(&ep->pci, PCIE_MSI_INTR0_MASK, mask);
++		}
+ 	}
+ 	return IRQ_HANDLED;
+ }
+-- 
+2.56.1
+

@@ -1,7 +1,7 @@
 From 73ba1cd3abd7bee049ed4b55dc2c7926bc73b8ec Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 12:18:49 +0100
-Subject: [PATCH 77/79] drm/amdgpu: Xclipse 920 has no GDS, GWS or OA
+Subject: [PATCH 77/80] drm/amdgpu: Xclipse 920 has no GDS, GWS or OA
 
 Samsung's sgpu leaves all three at 0. With 64 KB of GDS reported, RADV
 emulated NGG pipeline-statistics queries with COPY_DATA from GDS, which

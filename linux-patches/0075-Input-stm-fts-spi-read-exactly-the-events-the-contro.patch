@@ -1,7 +1,7 @@
 From a343a2b22a27394e95505d7c169c99d4e3c03fd2 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 22:20:10 +0100
-Subject: [PATCH 75/79] Input: stm-fts-spi: read exactly the events the
+Subject: [PATCH 75/80] Input: stm-fts-spi: read exactly the events the
  controller has left
 
 Each read pops events off the FTS FIFO. The driver read the first event,

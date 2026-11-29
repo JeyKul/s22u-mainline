@@ -1,7 +1,7 @@
 From 6bdfe966ed4ec2a0de43dfe3e544aba5001858a4 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 13:49:00 +0100
-Subject: [PATCH 79/79] WIP: drm/amdgpu: Xclipse capture: every compute program
+Subject: [PATCH 79/80] WIP: drm/amdgpu: Xclipse capture: every compute program
  once (16 KB), xcshcut shader-bisect knob
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
