@@ -24,6 +24,11 @@
     number from the gfx11 table. CB registers stay gfx10.3 (identical to the blob's).
   - Partial thread groups work: the old "whole groups" hack made meta copy threads past the edge write
     into the next row (random wrong pixels at odd widths). Hack removed.
+  - Ray tracing off (descriptor_buffer tests hung in RADV's BVH build shader; not needed for games now).
+  - GravityMark still hangs (frame ~3): CP waits on CS_PARTIAL_FLUSH after a full-screen 8x8 compute pass
+    (45x88 groups, RSRC1 0x602c00xx = WGP+MEM_ORDERED, RSRC2 0x98e), no wave alive; same with wave32.
+    Not GDS, partial TGs, src_scc (tools/isa/scc_op.s runs). Shader VAs change per run: capture the code
+    with XCDUMPVA=<COMPUTE_PGM at hang> in the same run (tools/gm-hang.sh).
   - Open: ~100 blit fails (16-bit unorm / fp32 linear filtering, e5b9g9r9 dst), descriptor tests left.
 - CPU (Geekbench 676/1020 vs 1254/4630 on Android): ztOS's zrnperfd (S9 rung model: two clusters,
   front app only) held the X2 at 576-1066 MHz and the A710s at 1.5 GHz. Disabled on the b0s

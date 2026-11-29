@@ -457,7 +457,7 @@ index ea450f1..f221a2b 100644
     instance->experimental_flags = parse_debug_string(os_get_option("RADV_EXPERIMENTAL"), radv_experimental_options);
     instance->trap_excp_flags = parse_debug_string(os_get_option("RADV_TRAP_HANDLER_EXCP"), radv_trap_excp_options);
 diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
-index 56d2e23..37d9e13 100644
+index 56d2e23..39a098f 100644
 --- a/src/amd/vulkan/radv_physical_device.c
 +++ b/src/amd/vulkan/radv_physical_device.c
 @@ -30,6 +30,7 @@
@@ -468,6 +468,15 @@ index 56d2e23..37d9e13 100644
  #include "radv_pipeline_rt.h"
  #include "radv_video.h"
  #include "radv_wsi.h"
+@@ -261,7 +262,7 @@ radv_enable_rt(const struct radv_physical_device *pdev)
+    if (!pdev->info.compiler_info.has_image_bvh_intersect_ray && !radv_emulate_rt(pdev))
+       return false;
+ 
+-   if (pdev->use_llvm)
++   if (pdev->use_llvm || util_xclipse920())
+       return false;
+ 
+    return true;
 @@ -911,7 +912,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
  #endif
        .EXT_primitive_restart_index = true,

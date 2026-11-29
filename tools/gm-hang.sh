@@ -8,8 +8,8 @@ if [ "${2:-}" != --noreboot ]; then "$TOP/tools/gpu-down.sh" --reboot >/dev/null
 until u=$("${SSH[@]}" -o ConnectTimeout=4 'cut -d. -f1 /proc/uptime' 2>/dev/null) && [ "$u" -lt 600 ]; do sleep 5; done
 scp -q -F "$TOP/tools/ssh_config" "$TOP/tools/waves.py" b0s:/root/
 "${SSH[@]}" "U=\$(id -u zerone); until [ -S /run/user/\$U/wayland-0 ]; do sleep 2; done; sleep 5
-D=\$(dirname \$(grep -l amdgpu /sys/kernel/debug/dri/*/name | head -1)); sed -i \"s#dri/[0-9]*/#\${D#/sys/kernel/debug/}/#\" /root/waves.py
-echo -n GravityMark.arm > /sys/module/amdgpu/parameters/ibdump_comm
+D=\$(dirname \$(grep -l amdgpu /sys/kernel/debug/dri/[0-9]*/name | head -1)); sed -i \"s#dri/[0-9]*/#\${D#/sys/kernel/debug/}/#\" /root/waves.py
+echo -n GravityMark.arm > /sys/module/amdgpu/parameters/ibdump_comm; [ -n "${XCDUMPVA:-}" ] && echo -n ${XCDUMPVA:-} > /sys/module/amdgpu/parameters/xcdumpva
 rm -rf /tmp/gmsh; mkdir -m777 /tmp/gmsh
 sudo -u zerone env XDG_RUNTIME_DIR=/run/user/\$U WAYLAND_DISPLAY=wayland-0 setsid Xwayland :1 > /tmp/xw.log 2>&1 &
 sleep 3
