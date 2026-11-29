@@ -29,6 +29,13 @@
     (45x88 groups, RSRC1 0x602c00xx = WGP+MEM_ORDERED, RSRC2 0x98e), no wave alive; same with wave32.
     Not GDS, partial TGs, src_scc (tools/isa/scc_op.s runs). Shader VAs change per run: capture the code
     with XCDUMPVA=<COMPUTE_PGM at hang> in the same run (tools/gm-hang.sh).
+  - Shader bisect: xcshcut=sig0,sig1,dw (kernel knob: s_endpgm into a compute program at first sight;
+    capture now dumps every compute program once, 16 KB). GravityMark's hanging pass (sig be800003
+    b0018000, 2689 dw): cut at its start = no hang; first hanging cut right after
+    "v_rcp_f32 v65, s29" (dw 337; s29 from s_buffer_load + lgkmcnt(0), two buffer_loads in flight).
+    None of v_rcp from SGPR/SMEM, ending with loads in flight, minmax/maxmin, cvt_u32_u16, sample_c_lz,
+    sample_lz_o, cube ops hang alone (tools/isa/*.s). Next: replay that prefix with the same waitcnt/
+    depctr shape, or a trans-unit hazard (gfx11 s_delay_alu is what ACO would emit there).
   - Open: ~100 blit fails (16-bit unorm / fp32 linear filtering, e5b9g9r9 dst), descriptor tests left.
 - CPU (Geekbench 676/1020 vs 1254/4630 on Android): ztOS's zrnperfd (S9 rung model: two clusters,
   front app only) held the X2 at 576-1066 MHz and the A710s at 1.5 GHz. Disabled on the b0s

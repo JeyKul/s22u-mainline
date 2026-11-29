@@ -1,0 +1,122 @@
+From 6bdfe966ed4ec2a0de43dfe3e544aba5001858a4 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 13:49:00 +0100
+Subject: [PATCH 79/79] WIP: drm/amdgpu: Xclipse capture: every compute program
+ once (16 KB), xcshcut shader-bisect knob
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../gpu/drm/amd/amdgpu/xclipse920_compat.c    | 72 ++++++++++++++++++-
+ 1 file changed, 71 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/xclipse920_compat.c b/drivers/gpu/drm/amd/amdgpu/xclipse920_compat.c
+index a86981dba..7661e075e 100644
+--- a/drivers/gpu/drm/amd/amdgpu/xclipse920_compat.c
++++ b/drivers/gpu/drm/amd/amdgpu/xclipse920_compat.c
+@@ -159,7 +159,7 @@ static void xcpatch_ib(u32 *ib, u32 ndw)
+ 	}
+ }
+ 
+-#define IBDUMP_SIZE	(8 << 20)
++#define IBDUMP_SIZE	(128 << 20)
+ static u32 *ibdump_buf;
+ static size_t ibdump_len, ibdump_end = IBDUMP_SIZE / 4;	/* in dwords */
+ static bool ibdump_skip;
+@@ -187,10 +187,32 @@ MODULE_PARM_DESC(xcdumpva, "Xclipse 920: va:dwords,... memory captured with each
+ static const u16 ibdump_pgm_reg[] = { 0x2c08, 0x2c48, 0x2c84, 0x2c88, 0x2cc8, 0x2d04, 0x2e0c };
+ static u32 ibdump_pgm[ARRAY_SIZE(ibdump_pgm_reg)][2];
+ 
++/* every compute program of the submission (not only the last one): the hung dispatch's code */
++#define IBDUMP_CS_MAX	64
++/* each compute program is dumped once per capture (with the first submission that uses it) */
++#define IBDUMP_CS_SEEN	1024
++static u64 ibdump_cs_seen[IBDUMP_CS_SEEN];
++static unsigned int ibdump_cs_seen_n;
++static u64 ibdump_cs[IBDUMP_CS_MAX];
++static unsigned int ibdump_cs_n;
++
+ static void ibdump_track(u32 reg, u32 val)
+ {
+ 	unsigned int k;
+ 
++	if (reg == 0x2e0c || reg == 0x2e0d) {
++		u64 pgm = ((u64)(reg == 0x2e0d ? val : ibdump_pgm[6][1]) << 40) |
++			  ((u64)(reg == 0x2e0c ? val : ibdump_pgm[6][0]) << 8);
++
++		for (k = 0; k < ibdump_cs_seen_n && ibdump_cs_seen[k] != pgm; k++)
++			;
++		if (k == ibdump_cs_seen_n && ibdump_cs_n < IBDUMP_CS_MAX && (pgm >> 8)) {
++			ibdump_cs[ibdump_cs_n++] = pgm;
++			if (ibdump_cs_seen_n < IBDUMP_CS_SEEN)
++				ibdump_cs_seen[ibdump_cs_seen_n++] = pgm;
++		}
++	}
++
+ 	for (k = 0; k < ARRAY_SIZE(ibdump_pgm_reg); k++)
+ 		if (reg == ibdump_pgm_reg[k] || reg == ibdump_pgm_reg[k] + 1)
+ 			ibdump_pgm[k][reg - ibdump_pgm_reg[k]] = val;
+@@ -198,6 +220,48 @@ static void ibdump_track(u32 reg, u32 val)
+ 
+ static void ibdump_ib(struct amdgpu_cs_parser *p, u64 va, u32 ndw, u32 depth, u32 ring);
+ 
++/*
++ * xcshcut=sig0,sig1,offset[,dword]: in the compute program whose first two dwords are sig0,sig1,
++ * write dword (default s_endpgm) at dword offset, when a capture first sees it (debug: bisect a
++ * shader that hangs the GPU; the patch stays for the rest of the run).
++ */
++static char xcshcut[64];
++module_param_string(xcshcut, xcshcut, sizeof(xcshcut), 0644);
++MODULE_PARM_DESC(xcshcut, "Xclipse 920: sig0,sig1,offset[,dword] patch a compute program (debug)");
++
++static void xcshcut_apply(struct amdgpu_cs_parser *p, u64 va)
++{
++	struct amdgpu_device *adev = p->adev;
++	struct amdgpu_bo_va_mapping *m;
++	struct amdgpu_bo *bo;
++	u32 v[4] = { 0, 0, 0, 0xbfb00000 }, *code;
++	char buf[64], *str = buf, *tok;
++	int n = 0;
++
++	if (!xcshcut[0])
++		return;
++	strscpy(buf, xcshcut);
++	while (n < 4 && (tok = strsep(&str, ",")))
++		if (!kstrtou32(tok, 0, &v[n]))
++			n++;
++	if (n < 3)
++		return;
++	va &= AMDGPU_GMC_HOLE_MASK;
++	m = amdgpu_vm_bo_lookup_mapping(&((struct amdgpu_fpriv *)p->filp->driver_priv)->vm,
++					va / AMDGPU_GPU_PAGE_SIZE);
++	if (!m || !m->bo_va || !m->bo_va->base.bo)
++		return;
++	bo = m->bo_va->base.bo;
++	if (dma_resv_locking_ctx(bo->tbo.base.resv) != drm_exec_ticket(&p->exec) ||
++	    va + (v[2] + 1) * 4ull > (m->last + 1) * AMDGPU_GPU_PAGE_SIZE || amdgpu_bo_kmap(bo, (void **)&code))
++		return;
++	code = (u32 *)((u8 *)code + va - m->start * AMDGPU_GPU_PAGE_SIZE);
++	if (code[0] == v[0] && code[1] == v[1]) {
++		pr_info("xcshcut: program %llx dw %u: %08x -> %08x\n", va, v[2], code[v[2]], v[3]);
++		code[v[2]] = v[3];
++	}
++}
++
+ static void ibdump_ib_raw(struct amdgpu_cs_parser *p, u64 va, u32 ndw, u32 ring)
+ {
+ 	ibdump_ib(p, va, ndw, 0x80, ring);	/* depth 0x80: data, not PM4 */
+@@ -314,6 +378,12 @@ void xclipse920_ibdump(struct amdgpu_cs_parser *p)
+ 			ibdump_ib_raw(p, pgm, 512, 0x100 + i);
+ 		ibdump_pgm[i][0] = ibdump_pgm[i][1] = 0;
+ 	}
++	for (i = 0; i < ibdump_cs_n; i++) {
++		xcshcut_apply(p, ibdump_cs[i]);
++		if (ibdump_buf && (ibdump_comm[0] || xclipse920_ibdump_left >= 0))
++			ibdump_ib_raw(p, ibdump_cs[i], 4096, 0x200 + i);
++	}
++	ibdump_cs_n = 0;
+ 	if (xcdumpva[0] && ibdump_buf && xclipse920_ibdump_left >= 0) {
+ 		char buf[256], *str = buf, *tok;
+ 
+-- 
+2.56.1
+

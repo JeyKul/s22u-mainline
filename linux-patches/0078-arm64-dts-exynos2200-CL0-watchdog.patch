@@ -1,7 +1,7 @@
 From 92d039b46d9d583372f4c652142dbb4408ddd1e1 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 12:18:49 +0100
-Subject: [PATCH 78/78] arm64: dts: exynos2200: CL0 watchdog
+Subject: [PATCH 78/79] arm64: dts: exynos2200: CL0 watchdog
 
 Same PMU layout as the Exynos850 CL0 watchdog (NONCPU_INT_EN 0x1244
 bit 2, NONCPU_OUT 0x1220 bit 7, RST_STAT bit 24, as Samsung's
