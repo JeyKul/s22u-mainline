@@ -1,7 +1,7 @@
 From f4bc9d41e80a8f8da3d7a853fd3d342dca03b554 Mon Sep 17 00:00:00 2001
 From: JeyKul <77121325+JeyKul@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 22:25:25 +0100
-Subject: [PATCH 76/76] arm64: dts: b0s: Hall sensor as SW_LID
+Subject: [PATCH 76/78] arm64: dts: b0s: Hall sensor as SW_LID
 
 The flip-cover Hall IC on gpa1-3 (active low, pull-up, as stock's hall_ic)
 as a gpio-keys switch: SW_LID, wakeup source. Tested with an LED View Cover.

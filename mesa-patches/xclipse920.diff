@@ -12,8 +12,30 @@ index 59d30c8..2b1a475 100644
    with_gallium_asahi,
    with_gallium_etnaviv,
    with_gallium_freedreno,
+diff --git a/src/amd/common/ac_descriptors.c b/src/amd/common/ac_descriptors.c
+index 8a78a1e..9b18cbe 100644
+--- a/src/amd/common/ac_descriptors.c
++++ b/src/amd/common/ac_descriptors.c
+@@ -490,7 +490,7 @@ ac_get_gfx10_img_format(const enum amd_gfx_level gfx_level, const struct ac_text
+ 
+    if (desc->colorspace == UTIL_FORMAT_COLORSPACE_ZS &&
+        state->gfx10.upgraded_depth && !util_format_has_stencil(desc)) {
+-      if (gfx_level >= GFX11) {
++      if (gfx_level >= GFX11 || util_xclipse920()) {
+          assert(img_format == V_008F0C_GFX11_FORMAT_32_FLOAT);
+          img_format = V_008F0C_GFX11_FORMAT_32_FLOAT_CLAMP;
+       } else {
+@@ -549,7 +549,7 @@ ac_build_gfx10_texture_descriptor(const struct radeon_info *info, const struct a
+       max_mip = nbc_view->num_levels - 1;
+ 
+    const uint32_t min_lod_clamped = util_unsigned_fixed(CLAMP(state->min_lod, 0, 15), 8);
+-   if (info->gfx_level >= GFX11) {
++   if (info->gfx_level >= GFX11 || util_xclipse920()) {
+       desc[1] |= S_00A004_MAX_MIP_GFX11(max_mip);
+       desc[5] |= S_00A014_MIN_LOD_LO_GFX11(min_lod_clamped);
+       desc[6] |= S_00A018_MIN_LOD_HI(min_lod_clamped >> 5);
 diff --git a/src/amd/common/ac_gpu_info.c b/src/amd/common/ac_gpu_info.c
-index aae6e0b..ce43a52 100644
+index aae6e0b..838c82a 100644
 --- a/src/amd/common/ac_gpu_info.c
 +++ b/src/amd/common/ac_gpu_info.c
 @@ -4,6 +4,7 @@
@@ -24,7 +46,17 @@ index aae6e0b..ce43a52 100644
  #include "ac_gpu_info.h"
  #include "ac_shader_util.h"
  #include "ac_debug.h"
-@@ -346,9 +347,14 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+@@ -340,16 +341,25 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+       (info->family >= CHIP_MI100 && info->family != CHIP_NAVI10 && info->family != CHIP_GFX1013);
+    /* GFX1013 is GFX10 plus ray tracing instructions */
+    out->has_image_bvh_intersect_ray = info->gfx_level >= GFX10_3 || info->family == CHIP_GFX1013;
++   if (util_xclipse920()) {
++      out->lds_size_per_workgroup = 32 * 1024;
++      out->has_accelerated_dot_product = false;
++   }
+ 
+    /* On newer chips, it is not necessary for NGG shaders to request
+     * the allocation of GS space in passthrough mode, when they set
      * PRIMGEN_PASSTHRU_NO_MSG.
      */
     out->has_ngg_passthru_no_msg = info->family >= CHIP_NAVI23;
@@ -33,13 +65,15 @@ index aae6e0b..ce43a52 100644
  
     out->local_invocation_ids_packed =
        info->gfx_level >= GFX11 || (!info->has_graphics && info->family >= CHIP_MI200);
+-   out->has_fmask = info->gfx_level <= GFX10_3;
 +   /* Xclipse 920: compute thread ids come packed in v0 like gfx11 (Samsung's shaders unpack them) */
 +   if (util_xclipse920())
 +      out->local_invocation_ids_packed = true;
-    out->has_fmask = info->gfx_level <= GFX10_3;
++   out->has_fmask = info->gfx_level <= GFX10_3 && !util_xclipse920();
  
     out->has_3d_cube_border_color_mipmap = info->has_graphics || info->family == CHIP_MI100;
-@@ -448,6 +454,9 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+ 
+@@ -448,6 +458,9 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
  
     out->has_desc_resource_level = (info->gfx_level >= GFX10 && info->gfx_level < GFX11) ||
                                    info->family == CHIP_GFX1156;
@@ -49,6 +83,15 @@ index aae6e0b..ce43a52 100644
  }
  
  void
+@@ -1118,7 +1131,7 @@ void ac_fill_feature_info(struct radeon_info *info, const struct drm_amdgpu_info
+                       info->family != CHIP_STONEY &&
+                       info->family != CHIP_CARRIZO &&
+                       info->family != CHIP_KABINI &&
+-                      info->family != CHIP_KAVERI;
++                      info->family != CHIP_KAVERI && !util_xclipse920();
+    info->has_sparse_image_3d = info->gfx_level >= GFX7;
+    info->has_sparse_image_standard_3d = info->gfx_level >= GFX9;
+    info->has_sparse_unaligned_mip_size = info->gfx_level >= GFX7;
 diff --git a/src/amd/common/ac_shader_util.c b/src/amd/common/ac_shader_util.c
 index 656ec9f..e830d36 100644
 --- a/src/amd/common/ac_shader_util.c
@@ -357,7 +400,7 @@ index 8aea9f5..16b56e5 100644
        return;
  
 diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
-index 6abb751..c7acfae 100644
+index 6abb751..c43ccac 100644
 --- a/src/amd/vulkan/radv_cmd_buffer.c
 +++ b/src/amd/vulkan/radv_cmd_buffer.c
 @@ -8,6 +8,7 @@
@@ -368,24 +411,29 @@ index 6abb751..c7acfae 100644
  #include "radv_cmd_buffer.h"
  #include "meta/radv_meta.h"
  #include "tools/radv_debug_hang.h"
-@@ -15303,7 +15304,16 @@ radv_get_dispatch_params(const struct radv_cmd_buffer *cmd_buffer, const struct
-       memcpy(params->dim, info->blocks, sizeof(params->dim));
-       memcpy(params->start, info->offsets, sizeof(params->start));
+diff --git a/src/amd/vulkan/radv_formats.c b/src/amd/vulkan/radv_formats.c
+index f688768..12a4ba5 100644
+--- a/src/amd/vulkan/radv_formats.c
++++ b/src/amd/vulkan/radv_formats.c
+@@ -5,6 +5,7 @@
+  * SPDX-License-Identifier: MIT
+  */
  
--      if (info->unaligned) {
-+      /* Xclipse 920: partial thread groups (PARTIAL_TG_EN + NUM_THREAD_PARTIAL) hang it and Samsung's
-+       * driver never uses them; launch whole groups, the extra threads hit out-of-bounds accesses.
-+       */
-+      if (info->unaligned && util_xclipse920()) {
-+         for (unsigned i = 0; i < 3; ++i) {
-+            assert(params->start[i] % cs_block_size[i] == 0);
-+            params->dim[i] = DIV_ROUND_UP(params->dim[i], cs_block_size[i]);
-+            params->start[i] /= cs_block_size[i];
-+         }
-+      } else if (info->unaligned) {
-          /* If aligned, these should be an entire block size, not 0. */
-          params->num_thread_partial[0] =
-             params->dim[0] + cs_block_size[0] - ALIGN_NPOT(params->dim[0], cs_block_size[0]);
++#include "util/u_xclipse.h"
+ #include "radv_formats.h"
+ #include "tools/radv_debug.h"
+ #include "radv_android.h"
+@@ -1008,7 +1009,9 @@ radv_get_image_format_properties(struct radv_physical_device *pdev, const VkPhys
+        (!(image_flags & VK_IMAGE_CREATE_2_CUBE_COMPATIBLE_BIT_KHR) ||
+         (image_flags & VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT)) &&
+        !(image_usage & VK_IMAGE_USAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR)) {
+-      sampleCounts |= VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT | VK_SAMPLE_COUNT_8_BIT;
++      sampleCounts |= VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT;
++      if (!util_xclipse920())
++         sampleCounts |= VK_SAMPLE_COUNT_8_BIT;
+    }
+ 
+    if (tiling == VK_IMAGE_TILING_LINEAR && vk_format_is_96bit(format)) {
 diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
 index ea450f1..f221a2b 100644
 --- a/src/amd/vulkan/radv_instance.c
@@ -408,6 +456,78 @@ index ea450f1..f221a2b 100644
     instance->perftest_flags = parse_debug_string(os_get_option("RADV_PERFTEST"), radv_perftest_options);
     instance->experimental_flags = parse_debug_string(os_get_option("RADV_EXPERIMENTAL"), radv_experimental_options);
     instance->trap_excp_flags = parse_debug_string(os_get_option("RADV_TRAP_HANDLER_EXCP"), radv_trap_excp_options);
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index 56d2e23..37d9e13 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -30,6 +30,7 @@
+ #include "radv_entrypoints.h"
+ #include "radv_instance.h"
+ #include "radv_physical_device.h"
++#include "util/u_xclipse.h"
+ #include "radv_pipeline_rt.h"
+ #include "radv_video.h"
+ #include "radv_wsi.h"
+@@ -911,7 +912,7 @@ radv_physical_device_get_supported_extensions(const struct radv_physical_device
+ #endif
+       .EXT_primitive_restart_index = true,
+       .EXT_primitive_topology_list_restart = true,
+-      .EXT_primitives_generated_query = true,
++      .EXT_primitives_generated_query = !util_xclipse920(),
+       .EXT_private_data = true,
+       .EXT_provoking_vertex = true,
+       .EXT_queue_family_foreign = true,
+@@ -1777,7 +1778,7 @@ radv_init_image_properties(struct radv_physical_device *pdev)
+ static void
+ radv_get_physical_device_properties(struct radv_physical_device *pdev)
+ {
+-   VkSampleCountFlags sample_counts = 0xf;
++   VkSampleCountFlags sample_counts = util_xclipse920() ? 0x7 : 0xf;
+ 
+    size_t max_descriptor_set_size = radv_max_descriptor_set_size();
+ 
+@@ -1875,7 +1876,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
+       .maxFragmentDualSrcAttachments = 1,
+       .maxFragmentCombinedOutputResources = max_descriptor_set_size,
+       .maxComputeSharedMemorySize = pdev->info.compiler_info.lds_size_per_workgroup,
+-      .maxComputeWorkGroupCount = {4294967295, 65535, 65535},
++      .maxComputeWorkGroupCount = {util_xclipse920() ? 65535 : 4294967295, 65535, 65535},
+       .maxComputeWorkGroupInvocations = 1024,
+       .maxComputeWorkGroupSize = {1024, 1024, 1024},
+       .subPixelPrecisionBits = 8,
+@@ -2831,6 +2832,11 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+ 
+    pdev->emulate_mesh_shader_queries = pdev->info.gfx_level == GFX10_3;
+ 
++   if (util_xclipse920()) {
++      pdev->emulate_ngg_gs_query_pipeline_stat = false;
++      pdev->emulate_mesh_shader_queries = false;
++   }
++
+    /* PKT3_LOAD_SH_REG_INDEX is supported on GFX8+, but it hangs with compute queues until GFX10.3. */
+    pdev->load_grid_size_from_user_sgpr = pdev->info.gfx_level >= GFX10_3;
+ 
+diff --git a/src/amd/vulkan/radv_physical_device.h b/src/amd/vulkan/radv_physical_device.h
+index 00c3992..fd54aac 100644
+--- a/src/amd/vulkan/radv_physical_device.h
++++ b/src/amd/vulkan/radv_physical_device.h
+@@ -11,6 +11,7 @@
+ #ifndef RADV_PHYSICAL_DEVICE_H
+ #define RADV_PHYSICAL_DEVICE_H
+ 
++#include "util/u_xclipse.h"
+ #include "ac_gpu_info.h"
+ #include "ac_perfcounter.h"
+ 
+@@ -246,7 +247,7 @@ radv_has_shader_buffer_float_minmax(const struct radv_physical_device *pdev, uns
+ static inline bool
+ radv_has_pops(const struct radv_physical_device *pdev)
+ {
+-   return pdev->info.gfx_level >= GFX9 && !pdev->use_llvm;
++   return pdev->info.gfx_level >= GFX9 && !pdev->use_llvm && !util_xclipse920();
+ }
+ 
+ static inline bool
 diff --git a/src/amd/vulkan/radv_queue.c b/src/amd/vulkan/radv_queue.c
 index 80cfc66..f428b60 100644
 --- a/src/amd/vulkan/radv_queue.c

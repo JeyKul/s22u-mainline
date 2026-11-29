@@ -1,5 +1,34 @@
 # b0s mainline notes (newest first)
 
+## 2026-11-29: GPU: Samsung-vs-RADV capability diff, VK-CTS on the phone, five Xclipse rules
+- GravityMark hang 1: the user's command ran Xwayland/GravityMark with a clean env = distro Mesa
+  (gfx10.3 shaders). /etc/ld.so.conf.d/00-mesa-xc.conf + /etc/vulkan/icd.d: Xclipse Mesa for everything.
+- Hang 2 (GravityMark frame 2): ME stuck in COPY_DATA from GDS (RADV's emulated NGG GS-primitives
+  pipeline-stat query). Xclipse has no GDS/GWS/OA (sgpu sets 0): kernel reports 0 (patch 0077),
+  RADV: no GS-prim/mesh query emulation, no VK_EXT_primitives_generated_query. Found via CP_ME_HEADER_DUMP
+  (c0044000 = COPY_DATA) and CP_ME_MC_RADDR. tools/ibdisp.py lists dispatches per captured submission.
+- Reference: tools/vkblob/vkfeat (Samsung's driver, bionic) vs vkfeat-mesa, diff in research/vkfeat/.
+  Samsung: LDS 32 KB per workgroup, MSAA up to 4x, no fp64, dot products not accelerated, no BC in
+  Vulkan (GLES has s3tc/rgtc/bptc: HW has it), one queue. Mesa now: LDS 32 KB, no accelerated dot,
+  max 4x samples, dispatch X <= 65535, no POPS (fragment shader interlock).
+- VK-CTS (VK-GL-CTS main, cross-built in /mnt/builddrive/vkcts, deqp-vk in /root/cts), 88k sampled tests
+  (every group, 1/40, min 150). tools/cts-run.sh: output streamed to the PC, a ring timeout = Hang +
+  reboot, SSH gone = Freeze (CL0 watchdog reboots, patch 0078 + systemd RuntimeWatchdogSec=20s).
+  tools/cts-one.sh: single tests with env. Results ~/s22u-android/cts (not in the repo).
+- Found by CTS so far (all fixed in mesa-patches/xclipse920.diff):
+  - FMASK hangs (MSAA layered clears/resolves): has_fmask = false (gfx11-like).
+  - Sparse binding hangs every time: has_sparse = false (revisit: VM PRT path).
+  - Image descriptor MAX_MIP is in word 1 and MIN_LOD in words 5/6 (gfx11 layout): RADV wrote gfx10,
+    hardware read MAX_MIP 0 and clamped every level to 0 (all mip clears/copies/blits wrong; render into
+    mip 1 landed in mip 0 per vktri VKTRI_MIP=1, the blob kept level 0). Also the depth 32_FLOAT_CLAMP
+    number from the gfx11 table. CB registers stay gfx10.3 (identical to the blob's).
+  - Partial thread groups work: the old "whole groups" hack made meta copy threads past the edge write
+    into the next row (random wrong pixels at odd widths). Hack removed.
+  - Open: ~100 blit fails (16-bit unorm / fp32 linear filtering, e5b9g9r9 dst), descriptor tests left.
+- CPU (Geekbench 676/1020 vs 1254/4630 on Android): ztOS's zrnperfd (S9 rung model: two clusters,
+  front app only) held the X2 at 576-1066 MHz and the A710s at 1.5 GHz. Disabled on the b0s
+  (tools/ztos-layer.sh); schedutil + thermal zones govern. Geekbench not rerun yet.
+
 ## 2026-11-28: sensors: Hall works; map of the rest
 - Hall (flip cover) gpa1-3 -> gpio-keys SW_LID (event3), tested with the LED View Cover;
   logind: lid -> lock, not suspend (rootfs/overlay logind.conf.d/b0s-lid.conf).

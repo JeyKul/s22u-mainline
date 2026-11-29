@@ -1,0 +1,32 @@
+From 73ba1cd3abd7bee049ed4b55dc2c7926bc73b8ec Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 12:18:49 +0100
+Subject: [PATCH 77/78] drm/amdgpu: Xclipse 920 has no GDS, GWS or OA
+
+Samsung's sgpu leaves all three at 0. With 64 KB of GDS reported, RADV
+emulated NGG pipeline-statistics queries with COPY_DATA from GDS, which
+hangs the ME (GravityMark, frame 2).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c b/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c
+index 68028768d..3ec1275a7 100644
+--- a/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c
++++ b/drivers/gpu/drm/amd/amdgpu/gfx_v10_0.c
+@@ -10170,6 +10170,10 @@ static void gfx_v10_0_set_gds_init(struct amdgpu_device *adev)
+ 			    adev->gfx.config.max_sh_per_se *
+ 			    adev->gfx.config.max_shader_engines;
+ 
++	/* Xclipse 920: no GDS, GWS or OA (sgpu leaves all three at 0); COPY_DATA from GDS hangs the ME */
++	if (amdgpu_is_xclipse920(adev))
++		return;
++
+ 	adev->gds.gds_size = 0x10000;
+ 	adev->gds.gds_compute_max_wave_id = total_cu * 32 - 1;
+ 	adev->gds.gws_size = 64;
+-- 
+2.56.1
+

@@ -36,5 +36,8 @@ tar -C ztos -cf - vendor session.env | "${S[@]}" "tar -C $Z -xf - && mv $Z/sessi
 		chroot \$Z systemctl enable \$u >/dev/null 2>&1 || echo \"enable \$u failed\"
 	done
 	chroot \$Z systemctl enable waydroid-container.service ztos-waydroid-images.service >/dev/null 2>&1 || true
+	# zrnperfd's rungs are the S9's (two clusters, front app only): on the b0s it held the X2 at
+	# 576-1066 MHz and the A710s at the A55 cap. schedutil + the kernel's thermal zones govern here.
+	chroot \$Z systemctl disable zrnperfd.service >/dev/null 2>&1 || echo \"disable zrnperfd failed\"
 	chroot \$Z depmod \$R
 	echo ztOS layer done"

@@ -1,0 +1,38 @@
+From 92d039b46d9d583372f4c652142dbb4408ddd1e1 Mon Sep 17 00:00:00 2001
+From: JeyKul <77121325+JeyKul@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 12:18:49 +0100
+Subject: [PATCH 78/78] arm64: dts: exynos2200: CL0 watchdog
+
+Same PMU layout as the Exynos850 CL0 watchdog (NONCPU_INT_EN 0x1244
+bit 2, NONCPU_OUT 0x1220 bit 7, RST_STAT bit 24, as Samsung's
+s5e9925-v1-wdt). Clocked from the oscillator.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos2200.dtsi | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos2200.dtsi b/arch/arm64/boot/dts/exynos/exynos2200.dtsi
+index b1c134f22..cfc594850 100644
+--- a/arch/arm64/boot/dts/exynos/exynos2200.dtsi
++++ b/arch/arm64/boot/dts/exynos/exynos2200.dtsi
+@@ -270,6 +270,16 @@ mct_peris: timer@10040000 {
+ 			status = "disabled";
+ 		};
+ 
++		watchdog_cl0: watchdog@10050000 {
++			compatible = "samsung,exynos2200-wdt", "samsung,exynos850-wdt";
++			reg = <0x10050000 0x100>;
++			interrupts = <GIC_SPI 941 IRQ_TYPE_LEVEL_HIGH 0>;
++			clocks = <&xtcxo>, <&xtcxo>;
++			clock-names = "watchdog", "watchdog_src";
++			samsung,syscon-phandle = <&pmu_system_controller>;
++			samsung,cluster-index = <0>;
++		};
++
+ 		gic: interrupt-controller@10200000 {
+ 			compatible = "arm,gic-v3";
+ 			reg = <0x10200000 0x10000>,     /* GICD */
+-- 
+2.56.1
+
